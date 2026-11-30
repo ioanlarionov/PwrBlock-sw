@@ -145,8 +145,8 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
             break;
         }
 
-        // Enable CDC
-        if (regulator_drv_cdc_en_set(true) != osOK) {
+        // Disable cable drop compensation for the rev.1 stability A/B test.
+        if (regulator_drv_cdc_en_set(false) != osOK) {
             status = osError;
             break;
         }
