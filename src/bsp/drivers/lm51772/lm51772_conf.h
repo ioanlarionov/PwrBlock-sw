@@ -31,7 +31,7 @@
 #define LM51772_CURRENT_LIM_STEP_MA (50)
 
 #define LM51772_CURRENT_MIN_MA (500)
-#define LM51772_CURRENT_MAX_MA (7000)
+#define LM51772_CURRENT_MAX_MA (3000)
 
 
 #define LM51772_DEFAULT_V_OUT (LM51772_HI_V_MIN_VOLTAGE_MV)
@@ -57,7 +57,8 @@
  *
  * Formula: Vout = Vin * (R2 / (R1 + R2))
  */
-#define LM51772_EXT_ILIM_DAC_DIVIDER_R1 (160000.0F)
+// Rev.1 rework: R69 = 51k, R72 = 68k; 3 A requires 2.31 V from the DAC.
+#define LM51772_EXT_ILIM_DAC_DIVIDER_R1 (51000.0F)
 #define LM51772_EXT_ILIM_DAC_DIVIDER_R2 (68000.0F)
 #define LM51772_EXT_ILIM_DAC_DIVIDER_RATIO                                     \
     (LM51772_EXT_ILIM_DAC_DIVIDER_R2 /                                         \
