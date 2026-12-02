@@ -9,13 +9,16 @@ This project uses semantic versioning with tags like `v0.1.0`. See
 
 ### Changed
 
-- Rev.1 cable-drop-compensation-off fork (2026-12-02): update external
-  current-limit scaling for R69 = 20 kOhm, R72 = 6.8 kOhm and R73 = 10 kOhm.
-  This supersedes the 51/68/22 kOhm rework: the lower R73 increases Q4
-  gate-drive headroom, and the divider has lower output impedance. With a
-  20 mOhm shunt, a 3 A setpoint requires approximately 2.365 V at the DAC and
-  0.600 V across R73. Nominal analog full scale is 3.172 A; operation at 3 A
-  still requires board validation. USB CDC remains available.
+- Rev.1 rework (2026-12-02): use R69 = 15 kOhm, R72 = 6.8 kOhm and
+  R73 = 10 kOhm, superseding the 20/6.8/10 and 51/68/22 kOhm configurations.
+- Add 6.67% headroom to external current-limit thresholds across the setpoint
+  range, after calibration, with a separate 3.2 A hardware threshold ceiling.
+  The user-facing maximum remains 3 A; with neutral calibration this requests
+  a nominal 3.2 A threshold (DAC approximately 2.052 V, R73 0.640 V).
+  Internal I2C current-limit scaling is unchanged. Actual thresholds require
+  board validation; use current calibration slope 1 and offset 0 for bring-up.
+- Re-enable LM51772 cable drop compensation with the existing 250 mV gain.
+  This is independent of the USB CDC interface, which remains available.
 - Limit the requested output current to 3 A instead of 7 A. This configuration
   requires the reworked ISET divider; existing current calibration should be
   checked again on the board.

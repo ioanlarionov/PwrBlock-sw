@@ -33,6 +33,12 @@
 #define LM51772_CURRENT_MIN_MA (500)
 #define LM51772_CURRENT_MAX_MA (3000)
 
+// External protection threshold has 6.67% headroom over the requested current.
+// Keep the user-facing range unchanged; 3 A requests a nominal 3.2 A limit.
+#define LM51772_EXT_ILIM_MAX_MA (3200)
+#define LM51772_EXT_ILIM_HEADROOM_RATIO \
+    ((float)LM51772_EXT_ILIM_MAX_MA / (float)LM51772_CURRENT_MAX_MA)
+
 
 #define LM51772_DEFAULT_V_OUT (LM51772_HI_V_MIN_VOLTAGE_MV)
 #define LM51772_DEFAULT_I_OUT (LM51772_CURRENT_MIN_MA)
@@ -57,8 +63,8 @@
  *
  * Formula: Vout = Vin * (R2 / (R1 + R2))
  */
-// Rev.1 rework: R69 = 20k, R72 = 6.8k; 3 A requires about 2.365 V from the DAC.
-#define LM51772_EXT_ILIM_DAC_DIVIDER_R1 (20000.0F)
+// Rev.1 rework: R69 = 15k, R72 = 6.8k; a 3.2 A limit needs about 2.052 V.
+#define LM51772_EXT_ILIM_DAC_DIVIDER_R1 (15000.0F)
 #define LM51772_EXT_ILIM_DAC_DIVIDER_R2 (6800.0F)
 #define LM51772_EXT_ILIM_DAC_DIVIDER_RATIO                                     \
     (LM51772_EXT_ILIM_DAC_DIVIDER_R2 /                                         \
