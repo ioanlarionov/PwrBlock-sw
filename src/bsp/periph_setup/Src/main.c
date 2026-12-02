@@ -24,6 +24,7 @@
 #include <usbpd_dpm_core.h>
 
 #include "app.h"
+#include "bsp/drivers/led/led.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -48,6 +49,8 @@ DAC_HandleTypeDef hdac1;
 
 I2C_HandleTypeDef hi2c1;
 I2C_HandleTypeDef hi2c2;
+
+IWDG_HandleTypeDef hiwdg;
 
 SPI_HandleTypeDef hspi1;
 
@@ -75,6 +78,7 @@ static void MX_TIM4_Init(void);
 static void MX_UCPD1_Init(void);
 static void MX_USB_DRD_FS_PCD_Init(void);
 static void MX_USART5_UART_Init(void);
+static void MX_IWDG_Init(void);
 
 /* USER CODE BEGIN PFP */
 
@@ -126,10 +130,16 @@ int main(void)
     MX_UCPD1_Init();
     MX_USB_DRD_FS_PCD_Init();
     MX_USART5_UART_Init();
+    MX_IWDG_Init();
     /* USER CODE BEGIN 2 */
+    led_init();
 
     // Enable DAC_CH1
     HAL_DAC_Start(&hdac1, DAC_CHANNEL_1);
+
+
+    // MCU periph init done
+    led_set(LED_USR, LED_COLOR_RED);
 
     app();
     /* USER CODE END 2 */
@@ -160,14 +170,15 @@ void SystemClock_Config(void)
     /** Initializes the RCC Oscillators according to the specified parameters
      * in the RCC_OscInitTypeDef structure.
      */
-    RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI |
-                                       RCC_OSCILLATORTYPE_HSE |
-                                       RCC_OSCILLATORTYPE_HSI48;
+    RCC_OscInitStruct.OscillatorType =
+        RCC_OSCILLATORTYPE_HSI | RCC_OSCILLATORTYPE_LSI |
+        RCC_OSCILLATORTYPE_HSE | RCC_OSCILLATORTYPE_HSI48;
     RCC_OscInitStruct.HSEState            = RCC_HSE_ON;
     RCC_OscInitStruct.HSIState            = RCC_HSI_ON;
     RCC_OscInitStruct.HSI48State          = RCC_HSI48_ON;
     RCC_OscInitStruct.HSIDiv              = RCC_HSI_DIV1;
     RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+    RCC_OscInitStruct.LSIState            = RCC_LSI_ON;
     RCC_OscInitStruct.PLL.PLLState        = RCC_PLL_ON;
     RCC_OscInitStruct.PLL.PLLSource       = RCC_PLLSOURCE_HSE;
     RCC_OscInitStruct.PLL.PLLM            = RCC_PLLM_DIV1;
@@ -383,6 +394,36 @@ static void MX_I2C2_Init(void)
     /* USER CODE BEGIN I2C2_Init 2 */
 
     /* USER CODE END I2C2_Init 2 */
+}
+
+/**
+ * @brief IWDG Initialization Function
+ * @param None
+ * @retval None
+ */
+static void MX_IWDG_Init(void)
+{
+
+    /* USER CODE BEGIN IWDG_Init 0 */
+
+    /* USER CODE END IWDG_Init 0 */
+
+    /* USER CODE BEGIN IWDG_Init 1 */
+
+    /* USER CODE END IWDG_Init 1 */
+    hiwdg.Instance       = IWDG;
+    hiwdg.Init.Prescaler = IWDG_PRESCALER_32;
+    hiwdg.Init.Window    = 4095;
+    hiwdg.Init.Reload    = 4095;
+    if (HAL_IWDG_Init(&hiwdg) != HAL_OK) {
+        Error_Handler();
+    }
+    /* USER CODE BEGIN IWDG_Init 2 */
+#ifdef DEBUG
+    __HAL_RCC_DBGMCU_CLK_ENABLE();
+    __HAL_DBGMCU_FREEZE_IWDG();
+#endif
+    /* USER CODE END IWDG_Init 2 */
 }
 
 /**
@@ -673,13 +714,31 @@ static void MX_GPIO_Init(void)
     __HAL_RCC_GPIOD_CLK_ENABLE();
 
     /*Configure GPIO pin Output Level */
-    HAL_GPIO_WritePin(LM_EN_GPIO_Port, LM_EN_Pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOC, SNS_SW_Pin | USBHUB_NRST_Pin, GPIO_PIN_RESET);
+
+    /*Configure GPIO pin Output Level */
+    HAL_GPIO_WritePin(GPIOB, LM_EN_Pin | OUT_EN_MCU_Pin, GPIO_PIN_RESET);
 
     /*Configure GPIO pin Output Level */
     HAL_GPIO_WritePin(INA_SPI_NSS_GPIO_Port, INA_SPI_NSS_Pin, GPIO_PIN_SET);
 
     /*Configure GPIO pin Output Level */
     HAL_GPIO_WritePin(GPIOB, USB_SW1_Pin | USB_SW2_Pin, GPIO_PIN_SET);
+
+    /*Configure GPIO pins : SNS_SW_Pin USBHUB_NRST_Pin */
+    GPIO_InitStruct.Pin   = SNS_SW_Pin | USBHUB_NRST_Pin;
+    GPIO_InitStruct.Mode  = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Pull  = GPIO_PULLUP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
+    /*Configure GPIO pin : PA3 */
+    GPIO_InitStruct.Pin       = GPIO_PIN_3;
+    GPIO_InitStruct.Mode      = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull      = GPIO_NOPULL;
+    GPIO_InitStruct.Speed     = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitStruct.Alternate = GPIO_AF0_SPI2;
+    HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
     /*Configure GPIO pins : USART_TRACE_RX_Pin USART_TRACE_TX_Pin */
     GPIO_InitStruct.Pin       = USART_TRACE_RX_Pin | USART_TRACE_TX_Pin;
@@ -689,23 +748,27 @@ static void MX_GPIO_Init(void)
     GPIO_InitStruct.Alternate = GPIO_AF4_USART3;
     HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-    /*Configure GPIO pin : BUTTON_Pin */
-    GPIO_InitStruct.Pin  = BUTTON_Pin;
+    /*Configure GPIO pins : BUTTON_Pin INA_ALERT_Pin */
+    GPIO_InitStruct.Pin  = BUTTON_Pin | INA_ALERT_Pin;
     GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
-    HAL_GPIO_Init(BUTTON_GPIO_Port, &GPIO_InitStruct);
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-    /*Configure GPIO pin : TPS_PG_Pin */
-    GPIO_InitStruct.Pin  = TPS_PG_Pin;
-    GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-    GPIO_InitStruct.Pull = GPIO_NOPULL;
-    HAL_GPIO_Init(TPS_PG_GPIO_Port, &GPIO_InitStruct);
+    /*Configure GPIO pin : PB10 */
+    GPIO_InitStruct.Pin       = GPIO_PIN_10;
+    GPIO_InitStruct.Mode      = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull      = GPIO_NOPULL;
+    GPIO_InitStruct.Speed     = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitStruct.Alternate = GPIO_AF5_SPI2;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-    /*Configure GPIO pin : INA_ALERT_Pin */
-    GPIO_InitStruct.Pin  = INA_ALERT_Pin;
-    GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
-    GPIO_InitStruct.Pull = GPIO_NOPULL;
-    HAL_GPIO_Init(INA_ALERT_GPIO_Port, &GPIO_InitStruct);
+    /*Configure GPIO pin : PB11 */
+    GPIO_InitStruct.Pin       = GPIO_PIN_11;
+    GPIO_InitStruct.Mode      = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull      = GPIO_NOPULL;
+    GPIO_InitStruct.Speed     = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitStruct.Alternate = GPIO_AF0_SPI2;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
     /*Configure GPIO pin : LM_EN_Pin */
     GPIO_InitStruct.Pin   = LM_EN_Pin;
@@ -713,6 +776,19 @@ static void MX_GPIO_Init(void)
     GPIO_InitStruct.Pull  = GPIO_NOPULL;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(LM_EN_GPIO_Port, &GPIO_InitStruct);
+
+    /*Configure GPIO pins : OUT_EN_MCU_Pin USB_SW1_Pin USB_SW2_Pin */
+    GPIO_InitStruct.Pin   = OUT_EN_MCU_Pin | USB_SW1_Pin | USB_SW2_Pin;
+    GPIO_InitStruct.Mode  = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Pull  = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+    /*Configure GPIO pin : TPS_PG_Pin */
+    GPIO_InitStruct.Pin  = TPS_PG_Pin;
+    GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    HAL_GPIO_Init(TPS_PG_GPIO_Port, &GPIO_InitStruct);
 
     /*Configure GPIO pin : INA_SPI_NSS_Pin */
     GPIO_InitStruct.Pin   = INA_SPI_NSS_Pin;
@@ -728,13 +804,6 @@ static void MX_GPIO_Init(void)
     GPIO_InitStruct.Speed     = GPIO_SPEED_FREQ_LOW;
     GPIO_InitStruct.Alternate = GPIO_AF1_TIM1;
     HAL_GPIO_Init(DTRK_PWM_GPIO_Port, &GPIO_InitStruct);
-
-    /*Configure GPIO pins : USB_SW1_Pin USB_SW2_Pin */
-    GPIO_InitStruct.Pin   = USB_SW1_Pin | USB_SW2_Pin;
-    GPIO_InitStruct.Mode  = GPIO_MODE_OUTPUT_PP;
-    GPIO_InitStruct.Pull  = GPIO_NOPULL;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
     /* EXTI interrupt init*/
     HAL_NVIC_SetPriority(EXTI0_1_IRQn, 0, 0);

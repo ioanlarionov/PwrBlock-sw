@@ -45,7 +45,7 @@ extern "C" {
 /* #define HAL_HCD_MODULE_ENABLED   */
 #define HAL_I2C_MODULE_ENABLED
 /* #define HAL_I2S_MODULE_ENABLED   */
-/* #define HAL_IWDG_MODULE_ENABLED   */
+#define HAL_IWDG_MODULE_ENABLED
 /* #define HAL_IRDA_MODULE_ENABLED   */
 /* #define HAL_LPTIM_MODULE_ENABLED   */
 #define HAL_PCD_MODULE_ENABLED
@@ -129,7 +129,7 @@ extern "C" {
 #if !defined(HSI48_VALUE)
 #define HSI48_VALUE                                                            \
     48000000U /*!< Value of the Internal High Speed oscillator for USB         \
-               FS/SDMMC/RNG in Hz. The real value my vary depending on                                           \
+               FS/SDMMC/RNG in Hz. The real value my vary depending on         \
                manufacturing process variations.*/
 #endif        /* HSI48_VALUE */
 #endif

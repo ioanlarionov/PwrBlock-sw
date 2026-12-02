@@ -31,7 +31,8 @@
 #define LM51772_CURRENT_LIM_STEP_MA (50)
 
 #define LM51772_CURRENT_MIN_MA (500)
-#define LM51772_CURRENT_MAX_MA (7000)
+#define LM51772_CURRENT_MAX_MA (3200)
+
 
 #define LM51772_DEFAULT_V_OUT (LM51772_HI_V_MIN_VOLTAGE_MV)
 #define LM51772_DEFAULT_I_OUT (LM51772_CURRENT_MIN_MA)
@@ -56,18 +57,20 @@
  *
  * Formula: Vout = Vin * (R2 / (R1 + R2))
  */
-#define LM51772_EXT_ILIM_DAC_DIVIDER_R1 (160000.0F)
-#define LM51772_EXT_ILIM_DAC_DIVIDER_R2 (68000.0F)
+// Rev.1 rework: R69 = 15k, R72 = 6.8k; a 3.2 A limit needs about 2.052 V.
+#define LM51772_EXT_ILIM_DAC_DIVIDER_R1 (15000.0F)
+#define LM51772_EXT_ILIM_DAC_DIVIDER_R2 (6800.0F)
 #define LM51772_EXT_ILIM_DAC_DIVIDER_RATIO                                     \
     (LM51772_EXT_ILIM_DAC_DIVIDER_R2 /                                         \
      (LM51772_EXT_ILIM_DAC_DIVIDER_R1 + LM51772_EXT_ILIM_DAC_DIVIDER_R2))
 
-// Resistor in current source circuit
-#define LM51772_EXT_ILIM_CURRENT_SOURCE_R (22000.0F)
+// R73: 60 uA ISET current requires 0.6 V, leaving more Q4 gate-drive headroom.
+#define LM51772_EXT_ILIM_CURRENT_SOURCE_R (10000.0F)
 
 // Shunt resistor value
-#define LM51772_EXT_ILIM_SENS_SHUNT_R (0.010F)
+#define LM51772_EXT_ILIM_SENS_SHUNT_0A3_R (0.220F)
+#define LM51772_EXT_ILIM_SENS_SHUNT_3A_R  (0.020F)
 
 #define LM51772_EXT_ILIM_RATIO_COEFF                                           \
-    ((LM51772_EXT_ILIM_SENS_SHUNT_R * LM51772_EXT_ILIM_CURRENT_SOURCE_R *      \
-      LM51772_GM_ISET / LM51772_EXT_ILIM_DAC_DIVIDER_RATIO))
+    ((LM51772_EXT_ILIM_CURRENT_SOURCE_R * LM51772_GM_ISET /                    \
+      LM51772_EXT_ILIM_DAC_DIVIDER_RATIO))
