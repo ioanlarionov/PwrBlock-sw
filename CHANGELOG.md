@@ -9,10 +9,13 @@ This project uses semantic versioning with tags like `v0.1.0`. See
 
 ### Changed
 
-- Rev.1 CDC-off fork: update the external current-limit DAC divider coefficient
-  for the R69 rework from 160 kOhm to 51 kOhm (R72 remains 68 kOhm and R73 remains
-  22 kOhm). With a 20 mOhm shunt, a 3 A setpoint now requires 2.31 V instead of
-  4.43 V, within the 2.5 V DAC range. The nominal analog full scale is 3.247 A.
+- Rev.1 cable-drop-compensation-off fork (2026-12-02): update external
+  current-limit scaling for R69 = 20 kOhm, R72 = 6.8 kOhm and R73 = 10 kOhm.
+  This supersedes the 51/68/22 kOhm rework: the lower R73 increases Q4
+  gate-drive headroom, and the divider has lower output impedance. With a
+  20 mOhm shunt, a 3 A setpoint requires approximately 2.365 V at the DAC and
+  0.600 V across R73. Nominal analog full scale is 3.172 A; operation at 3 A
+  still requires board validation. USB CDC remains available.
 - Limit the requested output current to 3 A instead of 7 A. This configuration
   requires the reworked ISET divider; existing current calibration should be
   checked again on the board.

@@ -57,15 +57,15 @@
  *
  * Formula: Vout = Vin * (R2 / (R1 + R2))
  */
-// Rev.1 rework: R69 = 51k, R72 = 68k; 3 A requires 2.31 V from the DAC.
-#define LM51772_EXT_ILIM_DAC_DIVIDER_R1 (51000.0F)
-#define LM51772_EXT_ILIM_DAC_DIVIDER_R2 (68000.0F)
+// Rev.1 rework: R69 = 20k, R72 = 6.8k; 3 A requires about 2.365 V from the DAC.
+#define LM51772_EXT_ILIM_DAC_DIVIDER_R1 (20000.0F)
+#define LM51772_EXT_ILIM_DAC_DIVIDER_R2 (6800.0F)
 #define LM51772_EXT_ILIM_DAC_DIVIDER_RATIO                                     \
     (LM51772_EXT_ILIM_DAC_DIVIDER_R2 /                                         \
      (LM51772_EXT_ILIM_DAC_DIVIDER_R1 + LM51772_EXT_ILIM_DAC_DIVIDER_R2))
 
-// Resistor in current source circuit
-#define LM51772_EXT_ILIM_CURRENT_SOURCE_R (22000.0F)
+// R73: 60 uA ISET current requires 0.6 V, leaving more Q4 gate-drive headroom.
+#define LM51772_EXT_ILIM_CURRENT_SOURCE_R (10000.0F)
 
 // Shunt resistor value
 #define LM51772_EXT_ILIM_SENS_SHUNT_0A3_R (0.220F)
