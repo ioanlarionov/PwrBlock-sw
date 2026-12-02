@@ -11,15 +11,15 @@ This project uses semantic versioning with tags like `v0.1.0`. See
 
 - Rev.1 rework (2026-12-02): use R69 = 15 kOhm, R72 = 6.8 kOhm and
   R73 = 10 kOhm, superseding the 20/6.8/10 and 51/68/22 kOhm configurations.
-- Add 6.67% headroom to external current-limit thresholds across the setpoint
-  range, after calibration, with a separate 3.2 A hardware threshold ceiling.
-  The user-facing maximum remains 3 A; with neutral calibration this requests
-  a nominal 3.2 A threshold (DAC approximately 2.052 V, R73 0.640 V).
-  Internal I2C current-limit scaling is unchanged. Actual thresholds require
-  board validation; use current calibration slope 1 and offset 0 for bring-up.
+- Allow explicit current-limit setpoints up to 3.2 A, without implicit headroom
+  or scaling: a 3 A request remains a nominal 3 A threshold. Users can select
+  3.2 A to leave margin for a 3 A load. With neutral calibration, 3.2 A requires
+  approximately 2.052 V at the DAC and 0.640 V across R73. Actual thresholds
+  require board validation; use current calibration slope 1 and offset 0 for
+  bring-up.
 - Re-enable LM51772 cable drop compensation with the existing 250 mV gain.
   This is independent of the USB CDC interface, which remains available.
-- Limit the requested output current to 3 A instead of 7 A. This configuration
+- Limit the requested output current to 3.2 A instead of 7 A. This configuration
   requires the reworked ISET divider; existing current calibration should be
   checked again on the board.
 

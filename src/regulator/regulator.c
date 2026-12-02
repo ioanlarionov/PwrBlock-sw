@@ -396,17 +396,9 @@ osStatus_t regulator_drv_ilim_set(uint32_t current_ma)
     float i_calib_f = (float)current_ma * lm_drv.calib_const.val.i_slope +
                       lm_drv.calib_const.val.i_offset;
 
-    // Apply external protection headroom after calibration. Internal I2C
-    // limiting retains its original scale and user-facing 3 A ceiling.
-    uint32_t limit_max_ma = LM51772_CURRENT_MAX_MA;
-    if (lm_drv.is_ext_curr_lim_en) {
-        i_calib_f *= LM51772_EXT_ILIM_HEADROOM_RATIO;
-        limit_max_ma = LM51772_EXT_ILIM_MAX_MA;
-    }
-
-    // Re-clamp the actual hardware threshold, not the user-facing setpoint.
+    // Re-clamp after calibration; no implicit headroom or setpoint scaling.
     lm_drv.i_calib_ma =
-        constrain_f(i_calib_f, LM51772_CURRENT_MIN_MA, limit_max_ma);
+        constrain_f(i_calib_f, LM51772_CURRENT_MIN_MA, LM51772_CURRENT_MAX_MA);
 
     if (lm_drv.i_calib_ma <= 300) {
         lm51772_sns_resolution_set(true);

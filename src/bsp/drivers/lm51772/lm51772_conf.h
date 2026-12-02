@@ -31,13 +31,7 @@
 #define LM51772_CURRENT_LIM_STEP_MA (50)
 
 #define LM51772_CURRENT_MIN_MA (500)
-#define LM51772_CURRENT_MAX_MA (3000)
-
-// External protection threshold has 6.67% headroom over the requested current.
-// Keep the user-facing range unchanged; 3 A requests a nominal 3.2 A limit.
-#define LM51772_EXT_ILIM_MAX_MA (3200)
-#define LM51772_EXT_ILIM_HEADROOM_RATIO \
-    ((float)LM51772_EXT_ILIM_MAX_MA / (float)LM51772_CURRENT_MAX_MA)
+#define LM51772_CURRENT_MAX_MA (3200)
 
 
 #define LM51772_DEFAULT_V_OUT (LM51772_HI_V_MIN_VOLTAGE_MV)
