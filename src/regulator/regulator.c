@@ -145,9 +145,9 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
             break;
         }
 
-        // Keep cable drop compensation disabled: enabling it caused oscillations
-        // during rev.1 board testing. This is unrelated to the USB CDC interface.
-        if (regulator_drv_cdc_en_set(false) != osOK) {
+        // CDC bench experiment: R112 = 22k, CDC_GAIN = 250mV.
+        // Validate stability on the reworked board before normal use.
+        if (regulator_drv_cdc_en_set(true) != osOK) {
             status = osError;
             break;
         }
