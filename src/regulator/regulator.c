@@ -145,15 +145,9 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
             break;
         }
 
-        // CDC bench experiment: R112 = 22k, CDC_GAIN = 500mV.
+        // CDC bench experiment: R112 = 5k; ilim_set selects gain per shunt.
         // Validate stability on the reworked board before normal use.
         if (regulator_drv_cdc_en_set(true) != osOK) {
-            status = osError;
-            break;
-        }
-
-        // Set default CDC_GAIN
-        if (regulator_drv_cdc_gain_set(LM51772_MFR_D8_CDC_GAIN_500mv) != osOK) {
             status = osError;
             break;
         }
@@ -401,13 +395,24 @@ osStatus_t regulator_drv_ilim_set(uint32_t current_ma)
     lm_drv.i_calib_ma =
         constrain_f(i_calib_f, LM51772_CURRENT_MIN_MA, LM51772_CURRENT_MAX_MA);
 
+    // Lower CDC gain before selecting the 220mOhm shunt. For the 20mOhm
+    // range, raise it only after switching the shunt, avoiding gain 2
+    // with the 220mOhm shunt during either transition (R112 = 5k).
     if (lm_drv.i_calib_ma <= 300) {
+        if (regulator_drv_cdc_gain_set(LM51772_MFR_D8_CDC_GAIN_250mv) != osOK) {
+            osMutexRelease(lm_drv.mutex);
+            return osError;
+        }
         lm51772_sns_resolution_set(true);
         lm_drv.sns_shunt_r = LM51772_EXT_ILIM_SENS_SHUNT_0A3_R;
     }
     else {
         lm51772_sns_resolution_set(false);
         lm_drv.sns_shunt_r = LM51772_EXT_ILIM_SENS_SHUNT_3A_R;
+        if (regulator_drv_cdc_gain_set(LM51772_MFR_D8_CDC_GAIN_2000mv) != osOK) {
+            osMutexRelease(lm_drv.mutex);
+            return osError;
+        }
     }
 
     if (lm_drv.is_ext_curr_lim_en == false) {

@@ -17,9 +17,13 @@ This project uses semantic versioning with tags like `v0.1.0`. See
   approximately 2.052 V at the DAC and 0.640 V across R73. Actual thresholds
   require board validation; use current calibration slope 1 and offset 0 for
   bring-up.
-- Disable LM51772 cable drop compensation again after board testing showed
-  that re-enabling it restored oscillations. USB CDC remains available;
-  the 15/6.8/10 kOhm ISET scaling and explicit 3.2 A maximum are unchanged.
+- CDC bench build for R112 = 5 kOhm: enable cable drop compensation and
+  select gain 0.25 for the 220 mOhm shunt or 2 for the 20 mOhm shunt.
+  The existing calibrated 300 mA threshold selects both shunt and gain.
+  Lower gain before selecting the larger shunt; raise gain after selecting
+  the smaller shunt. Startup preserves this range-dependent gain.
+  This supersedes the CDC-off workaround; stability on both ranges still
+  requires bench validation. ISET scaling and the 3.2 A maximum are unchanged.
 - Limit the requested output current to 3.2 A instead of 7 A. This configuration
   requires the reworked ISET divider; existing current calibration should be
   checked again on the board.
