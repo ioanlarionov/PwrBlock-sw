@@ -145,7 +145,7 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
             break;
         }
 
-        // CDC bench experiment: R112 = 22k, CDC_GAIN = 250mV.
+        // CDC bench experiment: R112 = 22k, CDC_GAIN = 500mV.
         // Validate stability on the reworked board before normal use.
         if (regulator_drv_cdc_en_set(true) != osOK) {
             status = osError;
@@ -153,7 +153,7 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
         }
 
         // Set default CDC_GAIN
-        if (regulator_drv_cdc_gain_set(LM51772_MFR_D8_CDC_GAIN_250mv) != osOK) {
+        if (regulator_drv_cdc_gain_set(LM51772_MFR_D8_CDC_GAIN_500mv) != osOK) {
             status = osError;
             break;
         }
