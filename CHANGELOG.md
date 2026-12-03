@@ -9,6 +9,8 @@ This project uses semantic versioning with tags like `v0.1.0`. See
 
 ### Changed
 
+- Release USB hub reset on PC6 during GPIO initialization by setting its
+  output latch high before enabling the output. Preserve this setting in CubeMX.
 - Lower the minimum current-limit setpoint to 50 mA for low-range CDC bench
   tests. This makes the 220 mOhm shunt and gain 0.25 reachable; the range
   threshold still uses the calibrated current setpoint. Keep the startup
