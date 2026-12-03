@@ -9,6 +9,10 @@ This project uses semantic versioning with tags like `v0.1.0`. See
 
 ### Changed
 
+- Lower the minimum current-limit setpoint to 50 mA for low-range CDC bench
+  tests. This makes the 220 mOhm shunt and gain 0.25 reachable; the range
+  threshold still uses the calibrated current setpoint. Keep the startup
+  default at 500 mA and the maximum at 3.2 A. SCPI reports the new minimum.
 - Rev.1 rework (2026-12-02): use R69 = 15 kOhm, R72 = 6.8 kOhm and
   R73 = 10 kOhm, superseding the 20/6.8/10 and 51/68/22 kOhm configurations.
 - Allow explicit current-limit setpoints up to 3.2 A, without implicit headroom

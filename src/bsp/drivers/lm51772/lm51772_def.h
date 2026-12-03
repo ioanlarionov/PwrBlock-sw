@@ -21,7 +21,7 @@
 #define LM51772_HI_V_MAX_VOLTAGE_MV (48000)
 #define LM51772_LO_V_MIN_VOLTAGE_MV (1000)
 #define LM51772_LO_V_MAX_VOLTAGE_MV (24000)
-#define LM51772_CURRENT_MIN_MA      (500)
+#define LM51772_CURRENT_MIN_MA      (50)
 #define LM51772_CURRENT_MAX_MA      (7000)
 
 // VOUT control step via internal driver
@@ -33,7 +33,7 @@
 
 // Default output values
 #define LM51772_DEFAULT_V_OUT (LM51772_HI_V_MIN_VOLTAGE_MV)
-#define LM51772_DEFAULT_I_OUT (LM51772_CURRENT_MIN_MA)
+#define LM51772_DEFAULT_I_OUT (500)
 
 // Register map
 #define LM51772_REG_CLEAR_FAULTS     (0x03U)

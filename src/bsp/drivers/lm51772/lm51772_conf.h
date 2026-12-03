@@ -30,12 +30,12 @@
 
 #define LM51772_CURRENT_LIM_STEP_MA (50)
 
-#define LM51772_CURRENT_MIN_MA (500)
+#define LM51772_CURRENT_MIN_MA (50)
 #define LM51772_CURRENT_MAX_MA (3200)
 
 
 #define LM51772_DEFAULT_V_OUT (LM51772_HI_V_MIN_VOLTAGE_MV)
-#define LM51772_DEFAULT_I_OUT (LM51772_CURRENT_MIN_MA)
+#define LM51772_DEFAULT_I_OUT (500)
 
 // Current sense amplifier transconductance for I2C interface disabled
 #define LM51772_GM_ISET (0.001F)
