@@ -398,7 +398,9 @@ osStatus_t regulator_drv_ilim_set(uint32_t current_ma)
     // Lower CDC gain before selecting the 220mOhm shunt. For the 20mOhm
     // range, raise it only after switching the shunt, avoiding gain 2
     // with the 220mOhm shunt during either transition (R112 = 5k).
-    if (lm_drv.i_calib_ma <= 300) {
+    // Keep the user-visible range boundary independent of calibration.
+    // The calibrated current below still determines the DAC output.
+    if (current_ma <= LM51772_LOW_RANGE_MAX_SETPOINT_MA) {
         if (regulator_drv_cdc_gain_set(LM51772_MFR_D8_CDC_GAIN_250mv) != osOK) {
             osMutexRelease(lm_drv.mutex);
             return osError;

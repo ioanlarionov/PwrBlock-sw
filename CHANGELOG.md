@@ -9,6 +9,9 @@ This project uses semantic versioning with tags like `v0.1.0`. See
 
 ### Changed
 
+- Select the 220 mOhm shunt through the 280 mA user setpoint (inclusive),
+  instead of a calibrated 300 mA threshold. Higher setpoints use 20 mOhm.
+  Keep calibrated DAC scaling and cable drop compensation disabled.
 - Disable LM51772 cable drop compensation for the CC stability A/B test.
   Preserve USB CDC, PC6 reset release, current calibration and shunt selection.
 - Release USB hub reset on PC6 during GPIO initialization by setting its

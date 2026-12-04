@@ -33,6 +33,9 @@
 #define LM51772_CURRENT_MIN_MA (50)
 #define LM51772_CURRENT_MAX_MA (3200)
 
+// Select the 220 mOhm shunt up to this user setpoint, before calibration.
+#define LM51772_LOW_RANGE_MAX_SETPOINT_MA (280)
+
 
 #define LM51772_DEFAULT_V_OUT (LM51772_HI_V_MIN_VOLTAGE_MV)
 #define LM51772_DEFAULT_I_OUT (500)
