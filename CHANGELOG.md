@@ -9,6 +9,8 @@ This project uses semantic versioning with tags like `v0.1.0`. See
 
 ### Changed
 
+- Disable LM51772 cable drop compensation for the CC stability A/B test.
+  Preserve USB CDC, PC6 reset release, current calibration and shunt selection.
 - Release USB hub reset on PC6 during GPIO initialization by setting its
   output latch high before enabling the output. Preserve this setting in CubeMX.
 - Lower the minimum current-limit setpoint to 50 mA for low-range CDC bench

@@ -145,9 +145,9 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
             break;
         }
 
-        // CDC bench experiment: R112 = 5k; ilim_set selects gain per shunt.
-        // Validate stability on the reworked board before normal use.
-        if (regulator_drv_cdc_en_set(true) != osOK) {
+        // Disable cable drop compensation to isolate CC loop instability.
+        // Keep shunt selection and ISET scaling unchanged for the A/B test.
+        if (regulator_drv_cdc_en_set(false) != osOK) {
             status = osError;
             break;
         }
