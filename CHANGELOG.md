@@ -9,6 +9,9 @@ This project uses semantic versioning with tags like `v0.1.0`. See
 
 ### Changed
 
+- Use LM51772 DIV10 (1-24 V, 10 mV steps) for the CC stability A/B test.
+  Keep the hardware divider and voltage encoding in sync on output toggles.
+  Preserve disabled cable drop compensation and the 280 mA shunt boundary.
 - Select the 220 mOhm shunt through the 280 mA user setpoint (inclusive),
   instead of a calibrated 300 mA threshold. Higher setpoints use 20 mOhm.
   Keep calibrated DAC scaling and cable drop compensation disabled.

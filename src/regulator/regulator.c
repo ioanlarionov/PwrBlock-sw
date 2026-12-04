@@ -78,7 +78,7 @@ osStatus_t regulator_drv_reset(void)
 
     lm_drv.i_target_ma        = LM51772_DEFAULT_I_OUT;
     lm_drv.v_target_mv        = LM51772_DEFAULT_V_OUT;
-    lm_drv.is_hiv_mode        = true;
+    lm_drv.is_hiv_mode        = false;
     lm_drv.is_drv1_en         = false;
     lm_drv.is_ext_curr_lim_en = false;
     lm_drv.mode               = REGULATOR_DRV_OUT_MODE_OFF;
@@ -261,7 +261,8 @@ osStatus_t regulator_drv_output_set(bool is_enabled)
     uint8_t buf = LM51772_MFR_D8_SEL_DRV1_SEQ_PULL_LOW_CR_RUN_CONV_OFF;
     uint8_t mask =
         (LM51772_MFR_SPECIFIC_D8_SEL_DRV1_SEQ_Msk |
-         LM51772_MFR_SPECIFIC_D8_SEL_DRV1_SUP_Msk);
+         LM51772_MFR_SPECIFIC_D8_SEL_DRV1_SUP_Msk |
+         LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk);
     osStatus_t status = osError;
 
     if (is_enabled == true) {
@@ -280,7 +281,9 @@ osStatus_t regulator_drv_output_set(bool is_enabled)
     if (modify(LM51772_REG_MFR_SPECIFIC_D8, mask, buf) == osOK) {
         status             = osOK;
         lm_drv.is_drv1_en  = is_enabled;
-        lm_drv.is_hiv_mode = true;
+        // Bench A/B test: keep DIV10 on every output transition.
+        // buf leaves SEL_FB_DIV20 clear; voltage encoding uses 10 mV steps.
+        lm_drv.is_hiv_mode = false;
     }
 
     lm51772_output_set(is_enabled);
