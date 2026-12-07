@@ -60,6 +60,14 @@ jobs:
         id: sha
         run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
+      - name: Test USB2422 startup protocol
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror \
+            -Itests/usb2422 -Isrc/usbctrl \
+            tests/usb2422/test_usb2422.c src/usbctrl/usb2422.c \
+            -o /tmp/test-usb2422
+          /tmp/test-usb2422
+
       - name: Build Docker image
         run: docker build -t power_block-builder .
 

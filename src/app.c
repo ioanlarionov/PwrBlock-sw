@@ -18,9 +18,12 @@
 #include "middleware/adc_mgr/adc_mgr.h"
 #include "middleware/i2c_mgr/i2c_mgr.h"
 #include "threads/threads.h"
+#include "usbctrl/usb2422.h"
 
 int app(void)
 {
+    // Configure the hub before any tasks can use the shared I2C1 bus.
+    usb2422_init();
     i2c_manager_init();
     adc_manager_init();
 

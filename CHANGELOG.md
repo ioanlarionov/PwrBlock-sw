@@ -7,6 +7,14 @@ This project uses semantic versioning with tags like `v0.1.0`. See
 
 ## Unreleased
 
+### USB hub
+
+- Initialize USB2422 on I2C1 (SMBus address 0x2C) before task startup.
+  Hold PC6 reset until the bus is idle, load the complete ROM-equivalent
+  configuration in counted SMBus blocks, then issue USB_ATTACH. Keep the hub
+  in reset on an I2C failure; direct USB port selection remains available.
+  This supersedes releasing PC6 immediately during GPIO initialization.
+
 ### Changed
 
 - Use LM51772 DIV10 (1-24 V, 10 mV steps) for the CC stability A/B test.
