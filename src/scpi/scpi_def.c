@@ -20,7 +20,7 @@ static scpi_result_t SCPI_ButtonLed(scpi_t* context)
         !SCPI_ParamInt32(context, &green, TRUE) ||
         !SCPI_ParamInt32(context, &blue, TRUE)) return SCPI_RES_ERR;
     if (!indication_button_rgb_set(red, green, blue)) {
-        SCPI_ErrorPush(context, SCPI_ERROR_DATA_OUT_OF_RANGE);
+        SCPI_ErrorPush(context, SCPI_ERROR_ILLEGAL_PARAMETER_VALUE);
         return SCPI_RES_ERR;
     }
     return SCPI_RES_OK;
