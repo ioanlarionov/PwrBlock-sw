@@ -23,6 +23,7 @@ typedef enum
     LED_USR,
     LED_OUT,
     LED_IN,
+    LED_BUTTON, // D23, fifth in the physical chain
 
     LED_NUM
 } LedName;

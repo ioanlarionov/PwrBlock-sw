@@ -69,3 +69,9 @@ void led_set(LedName name, LedColor color)
 
     ws2812b_set_led(name, &ws_color);
 }
+
+void led_set_rgb(LedName name, uint8_t red, uint8_t green, uint8_t blue)
+{
+    Ws2812Color color = {.red = red, .green = green, .blue = blue};
+    ws2812b_set_led(name, &color);
+}

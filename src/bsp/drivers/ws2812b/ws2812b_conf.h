@@ -21,7 +21,8 @@
 #define WS2812B_TIMER_CH TIM_CHANNEL_2
 
 // Config length of led strip
-#define WS2812B_NUM (4)
+#include "bsp/drivers/led/led_def.h"
+#define WS2812B_NUM (LED_NUM)
 
 // Config for data buffer
 #define WS2812B_DATA_SIZE   (WS2812B_NUM * 24)

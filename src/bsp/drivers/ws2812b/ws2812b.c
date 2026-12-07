@@ -46,6 +46,8 @@ void ws2812b_init(void)
 void ws2812b_set_led(uint32_t pos, Ws2812Color* color)
 {
 
+    if (pos >= WS2812B_NUM || color == NULL) return;
+
     uint32_t offset = WS2812B_RESET_SLOTS + pos * 24;
 
     if (color != NULL) {

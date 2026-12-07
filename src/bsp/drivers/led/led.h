@@ -17,6 +17,9 @@
 #pragma once
 
 #include "led_def.h"
+#include <stdint.h>
+
+void led_set_rgb(LedName name, uint8_t red, uint8_t green, uint8_t blue);
 
 typedef enum
 {

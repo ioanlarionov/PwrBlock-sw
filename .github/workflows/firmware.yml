@@ -68,6 +68,12 @@ jobs:
             -o /tmp/test-usb2422
           /tmp/test-usb2422
 
+      - name: Test button LED via pytest
+        run: |
+          python3 -m pip install pytest
+          cd tests/button_led
+          python3 -m pytest -q
+
       - name: Build Docker image
         run: docker build -t power_block-builder .
 

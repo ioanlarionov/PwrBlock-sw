@@ -37,9 +37,25 @@ typedef struct
 } IndicationLed;
 
 static IndicationLed leds[LED_NUM];
+// One aligned word transfers the request from SCPI to the sole LED-render task.
+static volatile uint32_t button_rgb;
+
+int indication_button_rgb_set(int32_t red, int32_t green, int32_t blue)
+{
+    if (red < 0 || red > 63 || green < 0 || green > 63 || blue < 0 || blue > 63)
+        return 0;
+    button_rgb = ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
+    return 1;
+}
+
+uint32_t indication_button_rgb_get(void)
+{
+    return button_rgb;
+}
 
 void indication_init(void)
 {
+    button_rgb = 0;
     led_init();
 
     for (uint32_t i = 0; i < LED_NUM; i++) {
@@ -101,6 +117,11 @@ void indication_set_state(LedName name, IndicationState state)
 void indication_update(uint32_t ticks)
 {
     for (uint32_t i = 0; i < LED_NUM; i++) {
+        if (i == LED_BUTTON) {
+            uint32_t rgb = button_rgb;
+            led_set_rgb(LED_BUTTON, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+            continue;
+        }
         IndicationLed* led_i = &leds[i];
 
         switch (led_i->effect) {

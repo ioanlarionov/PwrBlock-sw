@@ -1,4 +1,5 @@
 #include "scpi_def.h"
+#include "indication/indication.h"
 #include "control/control.h"
 #include "scpi/scpi.h"
 #include <stdio.h>
@@ -12,7 +13,31 @@ scpi_t       scpi_context;
 extern uint8_t buffer_in[225];
 extern size_t  buffer_in_len;
 
+static scpi_result_t SCPI_ButtonLed(scpi_t* context)
+{
+    int32_t red, green, blue;
+    if (!SCPI_ParamInt32(context, &red, TRUE) ||
+        !SCPI_ParamInt32(context, &green, TRUE) ||
+        !SCPI_ParamInt32(context, &blue, TRUE)) return SCPI_RES_ERR;
+    if (!indication_button_rgb_set(red, green, blue)) {
+        SCPI_ErrorPush(context, SCPI_ERROR_DATA_OUT_OF_RANGE);
+        return SCPI_RES_ERR;
+    }
+    return SCPI_RES_OK;
+}
+
+static scpi_result_t SCPI_ButtonLedQ(scpi_t* context)
+{
+    uint32_t rgb = indication_button_rgb_get();
+    SCPI_ResultInt32(context, (rgb >> 16) & 0xFF);
+    SCPI_ResultInt32(context, (rgb >> 8) & 0xFF);
+    SCPI_ResultInt32(context, rgb & 0xFF);
+    return SCPI_RES_OK;
+}
+
 const scpi_command_t scpi_commands[] = {
+    {.pattern = "DIAGnostic:LED:BUTTON", .callback = SCPI_ButtonLed},
+    {.pattern = "DIAGnostic:LED:BUTTON?", .callback = SCPI_ButtonLedQ},
     /* IEEE Mandated Commands (SCPI std V1999.0 4.1.1) */
     {
      .pattern  = "*CLS",
