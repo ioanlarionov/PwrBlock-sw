@@ -35,7 +35,15 @@ static scpi_result_t SCPI_ButtonLedQ(scpi_t* context)
     return SCPI_RES_OK;
 }
 
+static scpi_result_t SCPI_ButtonLedAuto(scpi_t* context)
+{
+    (void)context;
+    indication_button_follow_out();
+    return SCPI_RES_OK;
+}
+
 const scpi_command_t scpi_commands[] = {
+    {.pattern = "DIAGnostic:LED:BUTTON:AUTO", .callback = SCPI_ButtonLedAuto},
     {.pattern = "DIAGnostic:LED:BUTTON", .callback = SCPI_ButtonLed},
     {.pattern = "DIAGnostic:LED:BUTTON?", .callback = SCPI_ButtonLedQ},
     /* IEEE Mandated Commands (SCPI std V1999.0 4.1.1) */

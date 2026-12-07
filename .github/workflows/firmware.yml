@@ -74,6 +74,10 @@ jobs:
           cd tests/button_led
           python3 -m pytest -q
 
+      - name: Test output control and voltage ranges via pytest
+        working-directory: tests/firmware
+        run: python3 -m pytest -q
+
       - name: Build Docker image
         run: docker build -t power_block-builder .
 

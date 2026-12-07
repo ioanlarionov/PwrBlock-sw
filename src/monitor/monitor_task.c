@@ -237,6 +237,7 @@ static bool init(void)
     uint8_t ctrl[2];
 
     // Send soft-reset command
+    ina229_serialize_rst(ctrl);
     if (write(INA229_REG_CONFIG, ctrl) == false) {
         return false;
     }

@@ -27,6 +27,7 @@
 #include "storage/calib_const.h"
 
 #define REGULATOR_RXTX_TIMEOUT_MS (50)
+#define REGULATOR_DIV20_THRESHOLD_MV (23500U)
 
 extern I2CBusHandle i2c_bus1;
 
@@ -50,6 +51,7 @@ typedef struct
     RegulatorCallbacks  callbacks;
 
     bool is_init;
+    bool voltage_config_valid;
 } LM51772;
 
 static LM51772 lm_drv;
@@ -72,6 +74,9 @@ osStatus_t regulator_drv_init(RegulatorCallbacks* callbacks)
 
 osStatus_t regulator_drv_reset(void)
 {
+    // Detach/reset must disconnect the terminals even if EEPROM/I2C stalls.
+    lm51772_output_set(false);
+    lm51772_off();
     if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) {
         return osError;
     }
@@ -91,6 +96,7 @@ osStatus_t regulator_drv_reset(void)
     osStatus_t calib_status          = calib_const_init(&lm_drv.calib_const);
 
     lm_drv.is_init = false;
+    lm_drv.voltage_config_valid = false;
 
     osMutexRelease(lm_drv.mutex);
     return calib_status;
@@ -258,40 +264,29 @@ osStatus_t regulator_drv_conv_en_set(bool is_enabled)
 
 osStatus_t regulator_drv_output_set(bool is_enabled)
 {
-    uint8_t buf = LM51772_MFR_D8_SEL_DRV1_SEQ_PULL_LOW_CR_RUN_CONV_OFF |
-                  LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20;
-    uint8_t mask =
-        (LM51772_MFR_SPECIFIC_D8_SEL_DRV1_SEQ_Msk |
-         LM51772_MFR_SPECIFIC_D8_SEL_DRV1_SUP_Msk |
-         LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk);
-    osStatus_t status = osError;
-
-    if (is_enabled == true) {
-        buf |= LM51772_MFR_D8_SEL_DRV1_SUP_VCC2;
+    // Rev.1 uses PB14 and U17, not the unconnected LM51772 DRV1 pin.
+    // OFF must not wait for an I2C transaction or driver mutex.
+    if (!is_enabled) {
+        lm51772_output_set(false);
     }
-    else {
-        buf |= LM51772_MFR_D8_SEL_DRV1_SUP_OPEN_DRAIN;
-    }
-
-
-    // Acquire driver mutex
     if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) {
         return osError;
     }
-
-    if (modify(LM51772_REG_MFR_SPECIFIC_D8, mask, buf) == osOK) {
-        status             = osOK;
-        lm_drv.is_drv1_en  = is_enabled;
-        // Bench A/B test: keep DIV20 on every output transition.
-        // Voltage encoding uses 20 mV steps.
-        lm_drv.is_hiv_mode = true;
+    if (is_enabled && !lm_drv.is_init) {
+        osMutexRelease(lm_drv.mutex);
+        return osErrorResource;
     }
-
-    lm51772_output_set(is_enabled);
-
-    // Release driver mutex
+    lm_drv.is_drv1_en = is_enabled;
+    const bool notify_off = !is_enabled && lm_drv.mode != REGULATOR_DRV_OUT_MODE_OFF;
+    if (!is_enabled) lm_drv.mode = REGULATOR_DRV_OUT_MODE_OFF;
+    if (is_enabled) {
+        lm51772_output_set(true);
+    }
     osMutexRelease(lm_drv.mutex);
-    return status;
+    if (notify_off && lm_drv.callbacks.on_mode_change) {
+        lm_drv.callbacks.on_mode_change();
+    }
+    return osOK;
 }
 
 bool regulator_drv_output_get(void)
@@ -309,58 +304,70 @@ bool regulator_drv_output_get(void)
 
 osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
 {
+    // Requested setpoint selects DIV10 up to and including 23.5 V.
+    voltage_mv = constrain(voltage_mv, LM51772_LO_V_MIN_VOLTAGE_MV,
+                           LM51772_HI_V_MAX_VOLTAGE_MV);
+    const bool high = voltage_mv > REGULATOR_DIV20_THRESHOLD_MV;
+    const uint32_t v_min = high ? LM51772_HI_V_MIN_VOLTAGE_MV :
+                                 LM51772_LO_V_MIN_VOLTAGE_MV;
+    const uint32_t v_max = high ? LM51772_HI_V_MAX_VOLTAGE_MV :
+                                 LM51772_LO_V_MAX_VOLTAGE_MV;
+    const uint32_t step = high ? LM51772_HI_V_VOLTAGE_STEP_MV :
+                                LM51772_LO_V_VOLTAGE_STEP_MV;
+    if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) return osError;
+    const float calibrated = (float)voltage_mv * lm_drv.calib_const.val.v_slope +
+                             lm_drv.calib_const.val.v_offset;
+    const uint32_t calibrated_mv = constrain_f(calibrated, v_min, v_max);
+    const uint16_t code = (uint16_t)(calibrated_mv / step);
+    uint8_t msb = (code >> 8) & 0x0F;
+    uint8_t lsb = code & 0xFF;
+    uint8_t d8 = 0, d0 = 0, check = 0;
     osStatus_t status = osError;
-
-    uint32_t v_min =
-        lm_drv.is_hiv_mode ?
-            LM51772_HI_V_MIN_VOLTAGE_MV :  // Mode: 3.3-48V, step 20 mV
-            LM51772_LO_V_MIN_VOLTAGE_MV;   // Mode: 1.0-24V, step 10 mV
-    uint32_t v_max =
-        lm_drv.is_hiv_mode ?
-            LM51772_HI_V_MAX_VOLTAGE_MV :  // Mode: 3.3-48V, step 20 mV
-            LM51772_LO_V_MAX_VOLTAGE_MV;   // Mode: 1.0-24V, step 10 mV
-    uint32_t step =
-        lm_drv.is_hiv_mode ?
-            LM51772_HI_V_VOLTAGE_STEP_MV :  // Mode: 3.3-48V, step 20 mV
-            LM51772_LO_V_VOLTAGE_STEP_MV;   // Mode: 1.0-24V, step 10 mV
-
-    // Clamp incoming target voltage
-    voltage_mv = constrain(voltage_mv, v_min, v_max);
-
-    // Acquire driver mutex
-    if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) {
-        return osError;
-    }
-
-    // Calibration coeffs apply
-    float v_calib_mv = (float)voltage_mv * lm_drv.calib_const.val.v_slope +
-                       lm_drv.calib_const.val.v_offset;
-
-    // Re-clamp after calibration
-    lm_drv.v_calib_mv = constrain_f(v_calib_mv, v_min, v_max);
-
-    uint8_t vout[2] = {
-        ((lm_drv.v_calib_mv / step) >> 8) & 0x0F,
-        ((lm_drv.v_calib_mv / step)) & 0xFF,
-    };
-
     do {
-        if (write(LM51772_REG_VOUT_TARGET1_MSB, &vout[0]) != osOK) {
-            status = osError;
-            break;
+        if (read(LM51772_REG_MFR_SPECIFIC_D8, &d8) != osOK) break;
+        const bool range_change = !lm_drv.voltage_config_valid ||
+            (!!(d8 & LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk) != high);
+        if (range_change) {
+            // D8 and VOUT_A are separate transactions. Pause conversion so
+            // the old code cannot run with a new divider (2x voltage).
+            if (read(LM51772_REG_MFR_SPECIFIC_D0, &d0) != osOK) break;
+            uint8_t stopped = d0 & ~LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk;
+            if (write(LM51772_REG_MFR_SPECIFIC_D0, &stopped) != osOK ||
+                read(LM51772_REG_MFR_SPECIFIC_D0, &check) != osOK ||
+                (check & LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk)) break;
+            d8 &= ~LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk;
+            if (high) d8 |= LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk;
+            if (write(LM51772_REG_MFR_SPECIFIC_D8, &d8) != osOK ||
+                read(LM51772_REG_MFR_SPECIFIC_D8, &check) != osOK ||
+                check != d8) break;
         }
-
-        if (write(LM51772_REG_VOUT_TARGET1_LSB, &vout[1]) != osOK) {
-            status = osError;
-            break;
+        // TI section 7.3.8.2: rewrite VOUT_A after changing SEL_DIV20.
+        if (write(LM51772_REG_VOUT_TARGET1_MSB, &msb) != osOK ||
+            write(LM51772_REG_VOUT_TARGET1_LSB, &lsb) != osOK ||
+            read(LM51772_REG_VOUT_TARGET1_MSB, &check) != osOK ||
+            (check & 0x0F) != msb ||
+            read(LM51772_REG_VOUT_TARGET1_LSB, &check) != osOK ||
+            check != lsb) break;
+        if (range_change && (d0 & LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk)) {
+            if (write(LM51772_REG_MFR_SPECIFIC_D0, &d0) != osOK ||
+                read(LM51772_REG_MFR_SPECIFIC_D0, &check) != osOK ||
+                !(check & LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk)) break;
         }
-
+        lm_drv.is_hiv_mode = high;
+        lm_drv.v_calib_mv = calibrated_mv;
         lm_drv.v_target_mv = voltage_mv;
-        status             = osOK;
-
+        lm_drv.voltage_config_valid = true;
+        status = osOK;
     } while (0);
-
-    // Release driver mutex
+    if (status != osOK) {
+        // Unknown divider/code after I2C failure: use GPIO to disconnect and
+        // stop conversion. A new regulator setup is needed to recover.
+        lm51772_output_set(false);
+        lm51772_off();
+        lm_drv.is_drv1_en = false;
+        lm_drv.is_init = false;
+        lm_drv.voltage_config_valid = false;
+    }
     osMutexRelease(lm_drv.mutex);
     return status;
 }
@@ -458,38 +465,12 @@ uint32_t regulator_drv_ilim_get(void)
 
 uint32_t regulator_drv_v_max_get(void)
 {
-    uint32_t val = 0;
-    // Acquire driver mutex
-    if (osMutexAcquire(lm_drv.mutex, osWaitForever) == osOK) {
-        if (lm_drv.is_hiv_mode) {
-            val = LM51772_HI_V_MAX_VOLTAGE_MV;
-        }
-        else {
-            val = LM51772_LO_V_MAX_VOLTAGE_MV;
-        }
-    }
-
-    // Release driver mutex
-    osMutexRelease(lm_drv.mutex);
-    return val;
+    return LM51772_HI_V_MAX_VOLTAGE_MV;
 }
 
 uint32_t regulator_drv_v_min_get(void)
 {
-    uint32_t val = 0;
-    // Acquire driver mutex
-    if (osMutexAcquire(lm_drv.mutex, osWaitForever) == osOK) {
-        if (lm_drv.is_hiv_mode) {
-            val = LM51772_HI_V_MIN_VOLTAGE_MV;
-        }
-        else {
-            val = LM51772_LO_V_MIN_VOLTAGE_MV;
-        }
-    }
-
-    // Release driver mutex
-    osMutexRelease(lm_drv.mutex);
-    return val;
+    return LM51772_LO_V_MIN_VOLTAGE_MV;
 }
 
 uint32_t regulator_drv_i_max_get(void)

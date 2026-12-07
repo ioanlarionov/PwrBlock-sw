@@ -22,7 +22,7 @@
 #define LM51772_LO_V_MIN_VOLTAGE_MV (1000)
 #define LM51772_LO_V_MAX_VOLTAGE_MV (24000)
 #define LM51772_CURRENT_MIN_MA      (50)
-#define LM51772_CURRENT_MAX_MA      (7000)
+// Board-specific maximum is defined in lm51772_conf.h.
 
 // VOUT control step via internal driver
 #define LM51772_HI_V_VOLTAGE_STEP_MV (20)

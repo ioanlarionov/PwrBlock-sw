@@ -39,6 +39,8 @@ void indication_init(void);
 // Diagnostic D23 request, raw RGB channels 0..63. Does not change output state.
 int indication_button_rgb_set(int32_t red, int32_t green, int32_t blue);
 uint32_t indication_button_rgb_get(void);
+// Restore normal OUT mirroring after an explicit diagnostic RGB override.
+void indication_button_follow_out(void);
 
 /**
  * @brief Set state of led in indication.

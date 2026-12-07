@@ -324,14 +324,20 @@ static void regulator_fsm_check_queue(void)
                 break;
             }
             case REGULATOR_CMD_SET_OUT_EN: {
-                if (sys_status_get(SYS_STATUS_SRC_MONITOR) !=
-                    SYS_STATUS_FAULT) {
-                    regulator_drv_output_set((bool)msg.value.u);
+                // Faults inhibit ON only. OFF must always reach PB14.
+                if (!msg.value.u ||
+                    sys_status_get(SYS_STATUS_SRC_MONITOR) != SYS_STATUS_FAULT) {
+                    if (regulator_drv_output_set((bool)msg.value.u) == osOK &&
+                        !msg.value.u) {
+                        sys_status_set(SYS_STATUS_SRC_REGULATOR, SYS_STATUS_OFF);
+                    }
                 }
                 break;
             };
             case REGULATOR_CMD_SET_V: {
-                regulator_drv_vout_set(msg.value.u);
+                if (regulator_drv_vout_set(msg.value.u) != osOK) {
+                    sys_status_set(SYS_STATUS_SRC_REGULATOR, SYS_STATUS_FAULT);
+                }
                 break;
             }
             case REGULATOR_CMD_SET_I: {
@@ -398,6 +404,7 @@ static void regulator_fsm_poll_drv(void)
     // Poll status register from DC-DC driver
     if (regulator_drv_mode_poll() == osError) {
         fsm_state = REGULATOR_STATE_ERR;
+        return;
     }
 
     fsm_state = REGULATOR_STATE_CHECK_QUEUE;
@@ -405,7 +412,9 @@ static void regulator_fsm_poll_drv(void)
 
 static void regulator_fsm_err(void)
 {
+    regulator_drv_output_set(false);
     sys_status_set(SYS_STATUS_SRC_REGULATOR, SYS_STATUS_FAULT);
+    fsm_state = REGULATOR_STATE_CHECK_QUEUE;
 }
 
 // Callbacks

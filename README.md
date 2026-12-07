@@ -180,6 +180,52 @@ Reload the `udev` system without rebooting:
 $ sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
+## Rev.1 output control and automatic voltage range
+
+The requested voltage selects DIV10 at or below 23.5 V (10 mV register
+resolution) and DIV20 above 23.5 V (20 mV resolution). Range selection happens
+before calibration; calibrated voltage is clamped to the selected hardware
+range. The existing overall maximum remains 48 V; this is a firmware limit,
+not confirmation that the assembled board has been validated at 48 V.
+
+During a range change, firmware clears LM51772 CONV_EN, verifies it, changes
+the divider, rewrites and verifies VOUT_A, then restores CONV_EN if previously
+enabled. Other D8 bits and the requested output enable state are preserved.
+This transition can interrupt regulation; it is not a bumpless range change.
+An I2C error or readback mismatch disconnects the terminals and disables LM_EN;
+a fresh regulator setup (normally after reconnecting PD) is required before ON.
+
+Rev.1 output OFF drives PB14 low before taking the driver mutex and performs
+no I2C transaction. Monitor faults inhibit ON but allow OFF. Reset disconnects
+the terminals, and ON is rejected until regulator initialization succeeds.
+Commands still pass through the regulator task queue, so this is not a bounded
+latency guarantee from command receipt to GPIO transition.
+
+The button LED follows the rendered OUT color, brightness and blink phase by
+default. `DIAGnostic:LED:BUTTON <r>,<g>,<b>` temporarily selects independent
+diagnostic RGB control; `DIAGnostic:LED:BUTTON:AUTO` restores OUT following.
+Reset also restores following. The RGB query returns the diagnostic request,
+not the current rendered OUT color.
+
+Native regression checks compile production C with mocked hardware:
+
+```bash
+python3 -m pip install pytest
+(cd tests/firmware && python3 -m pytest -q)
+(cd tests/button_led && python3 -m pytest -q)
+```
+
+Initialize submodules first. `CC` selects a native C compiler (default `gcc`);
+`CMSIS_INCLUDE` may override the CMSIS RTOS2 include directory. pytest modules
+delegate native compilation and execution to `modules/native.py`; case names
+are exposed through HardPy markers.
+
+Required bench validation: OFF by button and SCPI with/without PD and under
+monitor fault; output discharge and absence of the reported 2.5 ms re-enable
+pulse; 23.4 → 23.5 → 23.6 V and reverse under load; 32 → 5 V with USB PD
+monitoring; synchronized OUT/button indication. Native tests do not establish
+that the observed pulse, residual output voltage or PD renegotiation is fixed.
+
 ## License
 
 This project is licensed under the **Apache License 2.0** — see [LICENSE](./LICENSE.md) for the full text.

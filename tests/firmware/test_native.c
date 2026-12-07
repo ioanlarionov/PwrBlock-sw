@@ -1,0 +1,177 @@
+/* Exercise the production driver and queue handler, with register-level faults. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "regulator/regulator.c"
+#include "regulator/regulator_task.c"
+
+static uint8_t regs[256];
+static bool output, converter;
+static unsigned reads, writes, fail_read, fail_write, corrupt_read;
+static unsigned event_count, events[256], gpio_on;
+static SysStatus states[SYS_STATUS_SRC_NUM];
+static RegulatorQueueMessage queued;
+static bool have_message;
+I2CBusHandle i2c_bus1;
+
+static void event(unsigned code) { assert(event_count < 256); events[event_count++] = code; }
+osMutexId_t osMutexNew(const osMutexAttr_t *a) { (void)a; return (void *)1; }
+osStatus_t osMutexAcquire(osMutexId_t m, uint32_t t) { (void)m; (void)t; event(10); return osOK; }
+osStatus_t osMutexRelease(osMutexId_t m) { (void)m; return osOK; }
+osStatus_t osSemaphoreAcquire(osSemaphoreId_t s, uint32_t t) { (void)s; (void)t; return osOK; }
+osStatus_t osDelay(uint32_t t) { (void)t; return osOK; }
+osMessageQueueId_t osMessageQueueNew(uint32_t n, uint32_t s, const osMessageQueueAttr_t *a) {
+    (void)n; (void)s; (void)a; return (void *)2;
+}
+osStatus_t osMessageQueuePut(osMessageQueueId_t q, const void *m, uint8_t p, uint32_t t) {
+    (void)q; (void)p; (void)t; queued = *(const RegulatorQueueMessage *)m; have_message = true; return osOK;
+}
+osStatus_t osMessageQueueGet(osMessageQueueId_t q, void *m, uint8_t *p, uint32_t t) {
+    (void)q; (void)p; (void)t;
+    if (!have_message) return osErrorTimeout;
+    *(RegulatorQueueMessage *)m = queued; have_message = false; return osOK;
+}
+osStatus_t osMessageQueueReset(osMessageQueueId_t q) { (void)q; have_message = false; return osOK; }
+void sys_status_set(SysStatusEventSource s, SysStatus v) { states[s] = v; }
+SysStatus sys_status_get(SysStatusEventSource s) { return states[s]; }
+osStatus_t calib_const_init(CalibConst_t *c) {
+    c->val = (CalibConstProperties_t){.v_slope=1, .i_slope=1}; return osOK;
+}
+osStatus_t calib_const_store(CalibConst_t *c) { (void)c; return osOK; }
+osStatus_t preset_init(void) { return osOK; }
+osStatus_t preset_read(Preset_t *p, uint8_t n) { (void)n; p->cell=(PresetProperties_t){3300,500}; return osOK; }
+osStatus_t preset_write(Preset_t *p, uint8_t n) { (void)p; (void)n; return osOK; }
+void dac_write(float v) { (void)v; }
+void lm51772_sns_resolution_set(bool h) { (void)h; }
+void lm51772_on(void) { converter=true; event(21); }
+void lm51772_off(void) { converter=false; event(20); }
+void lm51772_output_set(bool enabled) { output=enabled; if(enabled) gpio_on++; event(enabled ? 1 : 0); }
+bool lm51772_read(void *b, uint8_t reg, uint8_t *val) {
+    (void)b; reads++; event(100+reg);
+    if (reads==fail_read) return false;
+    *val=regs[reg];
+    if (reads==corrupt_read) *val ^= 0x80;
+    return true;
+}
+bool lm51772_write(void *b, uint8_t reg, uint8_t *val) {
+    (void)b; writes++; event(400+reg);
+    // At every divider change the actual modeled power stage must be stopped.
+    if (reg==LM51772_REG_MFR_SPECIFIC_D8 && ((regs[reg]^*val)&0x80)) {
+        assert(!(regs[LM51772_REG_MFR_SPECIFIC_D0]&1));
+    }
+    // Simulate an ambiguous failed write: hardware accepted it, caller saw failure.
+    regs[reg]=*val;
+    return writes!=fail_write;
+}
+static void clear_trace(void) { reads=writes=event_count=gpio_on=0; fail_read=fail_write=corrupt_read=0; }
+static void fresh(void) {
+    memset(regs,0,sizeof(regs)); memset(states,0,sizeof(states));
+    memset(&lm_drv,0,sizeof(lm_drv)); clear_trace(); output=converter=false;
+    regs[LM51772_REG_MFR_SPECIFIC_D8]=0x84;
+    RegulatorCallbacks cb={.on_mode_change=regulator_on_mode_change_cb};
+    assert(regulator_drv_init(&cb)==osOK);
+    assert(regulator_drv_setup(5000,500)==osOK);
+    clear_trace();
+}
+static unsigned voltage_code(void) { return ((regs[0x0D]&15)<<8)|regs[0x0C]; }
+static void expect_voltage(unsigned mv) {
+    assert(regulator_drv_vout_set(mv)==osOK);
+    assert(!!(regs[0xD8]&0x80)==(mv>23500));
+    assert(voltage_code()==mv/(mv>23500 ? 20 : 10));
+    assert(regulator_drv_vout_get()==mv);
+    assert(gpio_on==0);
+    clear_trace();
+}
+static void test_off(void) {
+    assert(regulator_drv_output_set(true)==osOK); clear_trace(); fail_read=fail_write=1;
+    assert(regulator_drv_output_set(false)==osOK);
+    assert(!output && !regulator_drv_output_get());
+    assert(events[0]==0 && reads==0 && writes==0 && gpio_on==0);
+    assert(converter);
+}
+static void test_fault_off(void) {
+    assert(regulator_drv_output_set(true)==osOK);
+    assert(regulator_drv_mode_poll()==osOK);
+    assert(states[SYS_STATUS_SRC_REGULATOR]==SYS_STATUS_CV);
+    states[SYS_STATUS_SRC_MONITOR]=SYS_STATUS_FAULT; clear_trace();
+    regulator_output_set(false); regulator_fsm_check_queue();
+    assert(!output && !regulator_drv_output_get() && reads==0 && writes==0);
+    regulator_output_set(true); regulator_fsm_check_queue(); assert(!output);
+    // OFF updates the cached mode too: a quick following ON must notify CV.
+    states[SYS_STATUS_SRC_MONITOR]=SYS_STATUS_OK;
+    regulator_output_set(true); regulator_fsm_check_queue();
+    assert(regulator_drv_mode_poll()==osOK);
+    assert(states[SYS_STATUS_SRC_REGULATOR]==SYS_STATUS_CV);
+}
+static void test_range(bool enabled) {
+    assert(regulator_drv_output_set(enabled)==osOK); clear_trace();
+    unsigned unrelated=regs[0xD8]&0x7F;
+    expect_voltage(30000); assert(output==enabled && converter && gpio_on==0);
+    assert((regs[0xD8]&0x7F)==unrelated);
+    expect_voltage(5000); assert(output==enabled && converter && gpio_on==0);
+    assert((regs[0xD8]&0x7F)==unrelated);
+}
+static void assert_failed(void) {
+    assert(!output && !converter && !regulator_drv_output_get());
+    assert(regulator_drv_output_set(true)==osErrorResource);
+    assert(regulator_drv_vout_get()==5000);
+}
+int main(int argc, char **argv) {
+    assert(argc==2); fresh(); const char *c=argv[1];
+    if (!strcmp(c,"off")) test_off();
+    else if (!strcmp(c,"fault_off")) test_fault_off();
+    else if (!strcmp(c,"uninitialized_on")) {
+        assert(regulator_drv_reset()==osOK); clear_trace();
+        assert(regulator_drv_output_set(true)==osErrorResource); assert(!output && !gpio_on);
+    }
+    else if (!strcmp(c,"reset")) {
+        assert(regulator_drv_output_set(true)==osOK); clear_trace();
+        assert(regulator_drv_reset()==osOK); assert(events[0]==0 && !output && !converter);
+    }
+    else if (!strcmp(c,"poll_error")) {
+        regulator_drv_output_set(true); fail_read=1;
+        regulator_fsm_poll_drv(); assert(fsm_state==REGULATOR_STATE_ERR);
+        regulator_fsm_err(); assert(!output && states[SYS_STATUS_SRC_REGULATOR]==SYS_STATUS_FAULT);
+        assert(fsm_state==REGULATOR_STATE_CHECK_QUEUE);
+    }
+    else if (!strcmp(c,"threshold")) {
+        expect_voltage(23490); expect_voltage(23500); expect_voltage(23520);
+        assert(regulator_drv_vout_set(23501)==osOK); assert(regs[0xD8]&0x80);
+        assert(voltage_code()==1175); clear_trace();
+        expect_voltage(23500); expect_voltage(1000); expect_voltage(32000); expect_voltage(3300);
+    }
+    else if (!strcmp(c,"range_off")) test_range(false);
+    else if (!strcmp(c,"range_on")) test_range(true);
+    else if (!strcmp(c,"calibration")) {
+        lm_drv.calib_const.val.v_slope=1.0068f; lm_drv.calib_const.val.v_offset=-64;
+        for(unsigned v=23500;v<=23600;v+=100) {
+            clear_trace(); assert(regulator_drv_vout_set(v)==osOK);
+            assert(voltage_code()==(unsigned)((float)v*1.0068f-64)/(v>23500 ? 20 : 10));
+            assert(!!(regs[0xD8]&0x80)==(v>23500));
+        }
+    }
+    else if (!strcmp(c,"limits")) {
+        expect_voltage(1000); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==48000);
+        expect_voltage(48000); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==48000);
+    }
+    else if (!strcmp(c,"same_range")) {
+        assert(regulator_drv_vout_set(10000)==osOK);
+        for(unsigned i=0;i<event_count;i++) assert(events[i]!=400+0xD0 && events[i]!=400+0xD8);
+    }
+    else if (!strcmp(c,"fail_reads") || !strcmp(c,"fail_writes")) {
+        assert(regulator_drv_vout_set(30000)==osOK);
+        unsigned count=!strcmp(c,"fail_reads") ? reads : writes;
+        for(unsigned i=1;i<=count;i++) {
+            fresh(); regulator_drv_output_set(true); clear_trace();
+            if(!strcmp(c,"fail_reads")) fail_read=i; else fail_write=i;
+            assert(regulator_drv_vout_set(30000)!=osOK); assert_failed();
+        }
+    }
+    else if (!strcmp(c,"bad_readback")) {
+        // Fourth read is D8 verification (after D0 stop verification).
+        regulator_drv_output_set(true); clear_trace(); corrupt_read=4;
+        assert(regulator_drv_vout_set(30000)!=osOK); assert_failed();
+    }
+    else assert(!"unknown test case");
+    puts(c); return 0;
+}
