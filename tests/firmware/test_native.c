@@ -76,8 +76,8 @@ static void fresh(void) {
 static unsigned voltage_code(void) { return ((regs[0x0D]&15)<<8)|regs[0x0C]; }
 static void expect_voltage(unsigned mv) {
     assert(regulator_drv_vout_set(mv)==osOK);
-    assert(!!(regs[0xD8]&0x80)==(mv>23500));
-    assert(voltage_code()==mv/(mv>23500 ? 20 : 10));
+    assert(regs[0xD8]&0x80);
+    assert(voltage_code()==mv/20);
     assert(regulator_drv_vout_get()==mv);
     assert(gpio_on==0);
     clear_trace();
@@ -138,7 +138,7 @@ int main(int argc, char **argv) {
         expect_voltage(23490); expect_voltage(23500); expect_voltage(23520);
         assert(regulator_drv_vout_set(23501)==osOK); assert(regs[0xD8]&0x80);
         assert(voltage_code()==1175); clear_trace();
-        expect_voltage(23500); expect_voltage(1000); expect_voltage(32000); expect_voltage(3300);
+        expect_voltage(23500); expect_voltage(3300); expect_voltage(32000); expect_voltage(3300);
     }
     else if (!strcmp(c,"range_off")) test_range(false);
     else if (!strcmp(c,"range_on")) test_range(true);
@@ -146,13 +146,15 @@ int main(int argc, char **argv) {
         lm_drv.calib_const.val.v_slope=1.0068f; lm_drv.calib_const.val.v_offset=-64;
         for(unsigned v=23500;v<=23600;v+=100) {
             clear_trace(); assert(regulator_drv_vout_set(v)==osOK);
-            assert(voltage_code()==(unsigned)((float)v*1.0068f-64)/(v>23500 ? 20 : 10));
-            assert(!!(regs[0xD8]&0x80)==(v>23500));
+            assert(voltage_code()==(unsigned)((float)v*1.0068f-64)/20);
+            assert(regs[0xD8]&0x80);
         }
     }
     else if (!strcmp(c,"limits")) {
-        expect_voltage(1000); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==32000);
-        expect_voltage(32000); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==32000);
+        expect_voltage(3300); assert(regulator_drv_v_min_get()==3300 && regulator_drv_v_max_get()==32000);
+        expect_voltage(32000); assert(regulator_drv_v_min_get()==3300 && regulator_drv_v_max_get()==32000);
+        assert(regulator_drv_vout_set(1000)==osOK);
+        assert(regulator_drv_vout_get()==3300 && voltage_code()==165);
         const unsigned excessive[] = {32001, 48000, UINT32_MAX};
         for (unsigned i=0;i<sizeof(excessive)/sizeof(excessive[0]);i++) {
             // Clamp at board limit, regardless of the previous divider.
@@ -179,9 +181,25 @@ int main(int argc, char **argv) {
         }
     }
     else if (!strcmp(c,"bad_readback")) {
-        // Fourth read is D8 verification (after D0 stop verification).
-        regulator_drv_output_set(true); clear_trace(); corrupt_read=4;
+        // Third read is VOUT LSB verification in the fixed DIV20 path.
+        regulator_drv_output_set(true); clear_trace(); corrupt_read=3;
         assert(regulator_drv_vout_set(30000)!=osOK); assert_failed();
+    }
+    else if (!strcmp(c,"32_to_20")) {
+        regulator_drv_output_set(true); clear_trace();
+        assert(regulator_drv_vout_set(32000)==osOK); clear_trace();
+        assert(regulator_drv_vout_set(20000)==osOK);
+        assert(output && converter && regulator_drv_output_get());
+        assert(voltage_code()==1000 && (regs[0xD8]&0x80));
+        for(unsigned i=0;i<event_count;i++) {
+            assert(events[i]!=400+0xD0 && events[i]!=400+0xD8);
+            assert(events[i]!=0 && events[i]!=1 && events[i]!=20 && events[i]!=21);
+        }
+    }
+    else if (!strcmp(c,"unexpected_divider")) {
+        regulator_drv_output_set(true); clear_trace(); regs[0xD8]&=~0x80;
+        assert(regulator_drv_vout_set(20000)!=osOK);
+        assert_failed(); assert(writes==0);
     }
     else assert(!"unknown test case");
     puts(c); return 0;

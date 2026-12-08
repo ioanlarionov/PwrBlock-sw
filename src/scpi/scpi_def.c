@@ -2,6 +2,7 @@
 #include "indication/indication.h"
 #include "control/control.h"
 #include "scpi/scpi.h"
+#include "bsp/periph_setup/Inc/main.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,20 @@ scpi_t       scpi_context;
 
 extern uint8_t buffer_in[225];
 extern size_t  buffer_in_len;
+
+extern uint32_t diagnostic_reset_flags;
+
+static scpi_result_t SCPI_UptimeQ(scpi_t* context)
+{
+    SCPI_ResultUInt32(context, HAL_GetTick());
+    return SCPI_RES_OK;
+}
+
+static scpi_result_t SCPI_ResetCauseQ(scpi_t* context)
+{
+    SCPI_ResultUInt32(context, diagnostic_reset_flags);
+    return SCPI_RES_OK;
+}
 
 static scpi_result_t SCPI_ButtonLed(scpi_t* context)
 {
@@ -43,6 +58,8 @@ static scpi_result_t SCPI_ButtonLedAuto(scpi_t* context)
 }
 
 const scpi_command_t scpi_commands[] = {
+    {.pattern = "DIAGnostic:UPTime?", .callback = SCPI_UptimeQ},
+    {.pattern = "DIAGnostic:RESet:CAUSe?", .callback = SCPI_ResetCauseQ},
     {.pattern = "DIAGnostic:LED:BUTTON:AUTO", .callback = SCPI_ButtonLedAuto},
     {.pattern = "DIAGnostic:LED:BUTTON", .callback = SCPI_ButtonLed},
     {.pattern = "DIAGnostic:LED:BUTTON?", .callback = SCPI_ButtonLedQ},

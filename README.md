@@ -180,22 +180,31 @@ Reload the `udev` system without rebooting:
 $ sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-## Rev.1 output control and automatic voltage range
+## Rev.1 recovery build: fixed DIV20, 3.3–32 V
 
-The requested voltage selects DIV10 at or below 23.5 V (10 mV register
-resolution) and DIV20 above 23.5 V (20 mV resolution). Range selection happens
-before calibration; calibrated voltage is clamped to the selected hardware
-range. PwrBlock's maximum requested output voltage is 32 V in both ranges;
-`VOLT? MAX` returns 32. Requests above 32 V are clamped to 32 V, including
+Automatic DIV10/DIV20 switching is withdrawn in this recovery branch after
+the operator reported an immediate restart/reinitialization of PD and USBctrl
+on a 32 → 20 V transition at no load with firmware 5902870 (2026-12-08).
+The root cause of the restart has not been established. The prior sequence
+stopped conversion and changed the feedback divider without measuring the
+remaining charge on the output; register-only tests did not validate this.
+
+This build fixes DIV20 at startup, uses 20 mV register resolution and accepts
+3.3–32 V. `VOLT? MIN` returns 3.3 and `VOLT? MAX` returns 32.
+Requests below 3.3 V are clamped to 3.3 V; requests above 32 V to 32 V, including
 values recalled from presets. The IC's 48 V register range is only used as
 a hardware encoding bound after calibration, not as the product setpoint limit.
 
-During a range change, firmware clears LM51772 CONV_EN, verifies it, changes
-the divider, rewrites and verifies VOUT_A, then restores CONV_EN if previously
-enabled. Other D8 bits and the requested output enable state are preserved.
-This transition can interrupt regulation; it is not a bumpless range change.
+During normal voltage changes, firmware does not write D0/CONV_EN or D8.
+DIV20 is configured during setup with LM_EN low. An unexpected divider value
+after initialization causes a fault instead of an attempted live range change.
 An I2C error or readback mismatch disconnects the terminals and disables LM_EN;
 a fresh regulator setup (normally after reconnecting PD) is required before ON.
+
+Read-only recovery diagnostics: `DIAG:UPT?` returns milliseconds since boot;
+`DIAG:RES:CAUS?` returns RCC_CSR captured at boot as an unsigned decimal value.
+Reset flags are cleared immediately after capture to avoid accumulating causes
+from unrelated earlier resets. These queries neither reset nor reconfigure the DUT.
 
 Rev.1 output OFF drives PB14 low before taking the driver mutex and performs
 no I2C transaction. Monitor faults inhibit ON but allow OFF. Reset disconnects
@@ -224,8 +233,12 @@ are exposed through HardPy markers.
 
 Required bench validation: OFF by button and SCPI with/without PD and under
 monitor fault; output discharge and absence of the reported 2.5 ms re-enable
-pulse; 23.4 → 23.5 → 23.6 V and reverse under load; 32 → 5 V with USB PD
-monitoring; synchronized OUT/button indication. Native tests do not establish
+pulse; 32 → 20 V at no load with input/output/MCU supply traces and reset-cause
+logging; 32 → 5 V with USB PD monitoring; synchronized OUT/button indication.
+This recovery candidate has not been flashed or hardware validated. It removes
+the new CONV_EN/divider transition but does not prove that downward voltage
+transitions are stable. Automatic switching at 23.5 V and operation below 3.3 V
+remain unimplemented in this recovery build. Native tests do not establish
 that the observed pulse, residual output voltage or PD renegotiation is fixed.
 
 ## License

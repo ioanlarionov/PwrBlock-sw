@@ -62,6 +62,8 @@ UART_HandleTypeDef huart5;
 PCD_HandleTypeDef hpcd_USB_DRD_FS;
 
 /* USER CODE BEGIN PV */
+/* Preserve only this boot's reset cause; expose through read-only diagnostics. */
+uint32_t diagnostic_reset_flags;
 
 /* USER CODE END PV */
 
@@ -97,6 +99,8 @@ int main(void)
 {
 
     /* USER CODE BEGIN 1 */
+    diagnostic_reset_flags = RCC->CSR;
+    __HAL_RCC_CLEAR_RESET_FLAGS();
 
     /* USER CODE END 1 */
 

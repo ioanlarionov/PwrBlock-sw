@@ -27,7 +27,6 @@
 #include "storage/calib_const.h"
 
 #define REGULATOR_RXTX_TIMEOUT_MS (50)
-#define REGULATOR_DIV20_THRESHOLD_MV (23500U)
 
 extern I2CBusHandle i2c_bus1;
 
@@ -304,10 +303,11 @@ bool regulator_drv_output_get(void)
 
 osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
 {
-    // Requested setpoint selects DIV10 up to and including 23.5 V.
-    voltage_mv = constrain(voltage_mv, LM51772_LO_V_MIN_VOLTAGE_MV,
+    // Recovery build: keep DIV20 throughout operation. Live range changes
+    // are withdrawn after a reported 32 -> 20 V no-load reset on rev.1.
+    voltage_mv = constrain(voltage_mv, LM51772_HI_V_MIN_VOLTAGE_MV,
                            PWRBLOCK_MAX_VOLTAGE_MV);
-    const bool high = voltage_mv > REGULATOR_DIV20_THRESHOLD_MV;
+    const bool high = true;
     const uint32_t v_min = high ? LM51772_HI_V_MIN_VOLTAGE_MV :
                                  LM51772_LO_V_MIN_VOLTAGE_MV;
     const uint32_t v_max = high ? LM51772_HI_V_MAX_VOLTAGE_MV :
@@ -327,6 +327,9 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
         if (read(LM51772_REG_MFR_SPECIFIC_D8, &d8) != osOK) break;
         const bool range_change = !lm_drv.voltage_config_valid ||
             (!!(d8 & LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk) != high);
+        // A running converter must not be stopped/reconfigured implicitly.
+        // Unexpected divider readback is a fault, not a live range change.
+        if (range_change && lm_drv.is_init) break;
         if (range_change) {
             // D8 and VOUT_A are separate transactions. Pause conversion so
             // the old code cannot run with a new divider (2x voltage).
@@ -470,7 +473,7 @@ uint32_t regulator_drv_v_max_get(void)
 
 uint32_t regulator_drv_v_min_get(void)
 {
-    return LM51772_LO_V_MIN_VOLTAGE_MV;
+    return LM51772_HI_V_MIN_VOLTAGE_MV;
 }
 
 uint32_t regulator_drv_i_max_get(void)
