@@ -306,7 +306,7 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
 {
     // Requested setpoint selects DIV10 up to and including 23.5 V.
     voltage_mv = constrain(voltage_mv, LM51772_LO_V_MIN_VOLTAGE_MV,
-                           LM51772_HI_V_MAX_VOLTAGE_MV);
+                           PWRBLOCK_MAX_VOLTAGE_MV);
     const bool high = voltage_mv > REGULATOR_DIV20_THRESHOLD_MV;
     const uint32_t v_min = high ? LM51772_HI_V_MIN_VOLTAGE_MV :
                                  LM51772_LO_V_MIN_VOLTAGE_MV;
@@ -465,7 +465,7 @@ uint32_t regulator_drv_ilim_get(void)
 
 uint32_t regulator_drv_v_max_get(void)
 {
-    return LM51772_HI_V_MAX_VOLTAGE_MV;
+    return PWRBLOCK_MAX_VOLTAGE_MV;
 }
 
 uint32_t regulator_drv_v_min_get(void)

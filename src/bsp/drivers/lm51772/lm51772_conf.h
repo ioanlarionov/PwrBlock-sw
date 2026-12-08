@@ -20,6 +20,8 @@
 #define LM51772_ADDR (0x6AU << 1)
 
 // Constrains
+// PwrBlock output setpoint limit, independent of the IC's DIV20 range.
+#define PWRBLOCK_MAX_VOLTAGE_MV      (32000)
 #define LM51772_HI_V_MIN_VOLTAGE_MV  (3300)
 #define LM51772_HI_V_MAX_VOLTAGE_MV  (48000)
 #define LM51772_HI_V_VOLTAGE_STEP_MV (20)

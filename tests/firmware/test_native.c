@@ -151,8 +151,19 @@ int main(int argc, char **argv) {
         }
     }
     else if (!strcmp(c,"limits")) {
-        expect_voltage(1000); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==48000);
-        expect_voltage(48000); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==48000);
+        expect_voltage(1000); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==32000);
+        expect_voltage(32000); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==32000);
+        const unsigned excessive[] = {32001, 48000, UINT32_MAX};
+        for (unsigned i=0;i<sizeof(excessive)/sizeof(excessive[0]);i++) {
+            // Clamp at board limit, regardless of the previous divider.
+            expect_voltage(5000);
+            assert(regulator_drv_vout_set(excessive[i])==osOK);
+            assert(regulator_drv_vout_get()==32000 && voltage_code()==1600);
+            assert(regs[0xD8]&0x80);
+            assert(regulator_drv_vout_set(excessive[i])==osOK);
+            assert(regulator_drv_vout_get()==32000 && voltage_code()==1600);
+            clear_trace();
+        }
     }
     else if (!strcmp(c,"same_range")) {
         assert(regulator_drv_vout_set(10000)==osOK);

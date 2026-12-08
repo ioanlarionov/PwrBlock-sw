@@ -185,8 +185,10 @@ $ sudo udevadm control --reload-rules && sudo udevadm trigger
 The requested voltage selects DIV10 at or below 23.5 V (10 mV register
 resolution) and DIV20 above 23.5 V (20 mV resolution). Range selection happens
 before calibration; calibrated voltage is clamped to the selected hardware
-range. The existing overall maximum remains 48 V; this is a firmware limit,
-not confirmation that the assembled board has been validated at 48 V.
+range. PwrBlock's maximum requested output voltage is 32 V in both ranges;
+`VOLT? MAX` returns 32. Requests above 32 V are clamped to 32 V, including
+values recalled from presets. The IC's 48 V register range is only used as
+a hardware encoding bound after calibration, not as the product setpoint limit.
 
 During a range change, firmware clears LM51772 CONV_EN, verifies it, changes
 the divider, rewrites and verifies VOUT_A, then restores CONV_EN if previously
