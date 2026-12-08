@@ -232,6 +232,11 @@ not the current rendered OUT color.
 
 Native regression checks compile production C with mocked hardware:
 
+Current acquisition, its cached value and `MEAS:CURR?` preserve signed INA229
+measurements. This prevents a small negative no-load current from wrapping into
+approximately 4.295 million amperes. Native tests cover acquisition through the
+actual SCPI callback with negative, zero and positive samples.
+
 ```bash
 python3 -m pip install pytest
 (cd tests/firmware && python3 -m pytest -q)

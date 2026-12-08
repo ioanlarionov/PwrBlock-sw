@@ -172,7 +172,7 @@ scpi_result_t SCPI_VoltageQ(scpi_t* context)
 
 scpi_result_t SCPI_MeasureCurrentQ(scpi_t* context)
 {
-    uint32_t val_ma = monitor_current_get();
+    int32_t val_ma = monitor_current_get();
     // Conver from internal units: milliamperes, to base unit: amperes
     // Reply to query
     SCPI_ResultFloat(context, (float)val_ma / 1000.0F);

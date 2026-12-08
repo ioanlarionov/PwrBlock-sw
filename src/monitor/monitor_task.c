@@ -46,7 +46,7 @@ typedef struct
 {
     uint32_t vbus_mv;
     uint32_t vshunt_mv;
-    uint32_t current_ma;
+    int32_t  current_ma;
     uint32_t power_mw;
     uint32_t fuse_current_ma;
     uint32_t dietemp_mc;
@@ -123,9 +123,9 @@ uint32_t monitor_vsbus_get(void)
     return val;
 }
 
-uint32_t monitor_current_get(void)
+int32_t monitor_current_get(void)
 {
-    uint32_t val = 0;
+    int32_t val = 0;
     if (osMutexAcquire(monitor_mtx, MONITOR_MUTEX_TIMEOUT_MS) == osOK) {
         val = mon.current_ma;
         osMutexRelease(monitor_mtx);
@@ -355,7 +355,7 @@ static void fsm_measure(void)
         mon.vbus_mv   = (uint32_t)ina229_deserialize_vbus(raw_vbus);
         mon.vshunt_mv = (uint32_t)ina229_deserialize_vshunt(raw_vshunt);
         mon.current_ma =
-            (uint32_t)(ina229_deserialize_current(raw_curr) * 1000);
+            (int32_t)(ina229_deserialize_current(raw_curr) * 1000);
         mon.power_mw   = (uint32_t)(ina229_deserialize_power(raw_power) * 1000);
         mon.dietemp_mc = (uint32_t)(ina229_deserialize_dietemp(raw_dietemp));
 

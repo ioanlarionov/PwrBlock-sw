@@ -31,9 +31,9 @@ uint32_t monitor_vsbus_get(void);
 /**
  * @brief Safe getter of current flowing via shunt (output).
  *
- * @return uint32_t Value in milliamperes.
+ * @return int32_t Signed value in milliamperes.
  */
-uint32_t monitor_current_get(void);
+int32_t monitor_current_get(void);
 
 /**
  * @brief Safe getter of Vshunt voltage (voltage drop on Rshunt).
