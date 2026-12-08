@@ -27,6 +27,8 @@
 #include "storage/calib_const.h"
 
 #define REGULATOR_RXTX_TIMEOUT_MS (50)
+// LM51772 rev.D table 8-20: 4.75 V + code * 0.125 V = 20.5 V.
+#define REGULATOR_INPUT_IVP_CODE (126U)
 
 extern I2CBusHandle i2c_bus1;
 
@@ -61,6 +63,26 @@ static osStatus_t write(uint8_t reg, uint8_t* val);
 static osStatus_t modify(uint8_t reg, uint8_t mask, uint8_t val);
 static uint32_t   constrain(uint32_t val, uint32_t val_min, uint32_t val_max);
 static uint32_t   constrain_f(float val, uint32_t val_min, uint32_t val_max);
+
+static osStatus_t input_voltage_protection_setup(void)
+{
+    uint8_t threshold = REGULATOR_INPUT_IVP_CODE;
+    uint8_t check;
+    // PD sources are not sinks. Bound input rise when fPWM returns output
+    // capacitor energy to VIN during a downward voltage transition.
+    // Select IVP, not IVR (which deliberately regulates by reverse current).
+    if (write(LM51772_REG_IVP_VOLTAGE, &threshold) != osOK ||
+        read(LM51772_REG_IVP_VOLTAGE, &check) != osOK || check != threshold)
+        return osError;
+    const uint8_t mask = LM51772_MFR_SPECIFIC_D3_EN_IVP_Msk |
+                         LM51772_MFR_SPECIFIC_D3_SEL_IVR_Msk;
+    if (modify(LM51772_REG_MFR_SPECIFIC_D3, mask,
+               LM51772_MFR_SPECIFIC_D3_EN_IVP_Msk) != osOK ||
+        read(LM51772_REG_MFR_SPECIFIC_D3, &check) != osOK ||
+        (check & mask) != LM51772_MFR_SPECIFIC_D3_EN_IVP_Msk)
+        return osError;
+    return osOK;
+}
 
 osStatus_t regulator_drv_init(RegulatorCallbacks* callbacks)
 {
@@ -107,6 +129,8 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
 
     do {
         lm51772_off();
+
+        if (input_voltage_protection_setup() != osOK) break;
 
         if (regulator_drv_clear_faults() != osOK) {
             status = osError;
@@ -170,6 +194,13 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
     if (status == osOK) {
         lm51772_on();
         lm_drv.is_init = true;
+    }
+    else {
+        lm51772_output_set(false);
+        lm51772_off();
+        lm_drv.is_drv1_en = false;
+        lm_drv.is_init = false;
+        lm_drv.voltage_config_valid = false;
     }
 
     return status;

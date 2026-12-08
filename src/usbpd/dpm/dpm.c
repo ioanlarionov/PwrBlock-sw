@@ -120,6 +120,9 @@ void USBPD_DPM_CableDetection(uint8_t PortNum, USBPD_CAD_EVENT State)
     DPM_USER_DEBUG_TRACE(PortNum, "ADVICE: update USBPD_DPM_CableDetection");
 }
 
+volatile uint32_t diagnostic_pd_contracts;
+volatile uint32_t diagnostic_pd_losses;
+
 void USBPD_DPM_Notification(
     uint8_t PortNum, USBPD_NotifyEventValue_TypeDef EventVal
 )
@@ -127,6 +130,7 @@ void USBPD_DPM_Notification(
     /* Manage event notified by the stack? */
     switch (EventVal) {
         case USBPD_NOTIFY_POWER_EXPLICIT_CONTRACT: {
+            diagnostic_pd_contracts++;
             sys_status_set(SYS_STATUS_SRC_PWR_IN, SYS_STATUS_OK);
             regulator_init();
             break;
@@ -135,6 +139,7 @@ void USBPD_DPM_Notification(
         case USBPD_NOTIFY_HARDRESET_RX:
         case USBPD_NOTIFY_HARDRESET_TX:
         case USBPD_NOTIFY_DETACH: {
+            diagnostic_pd_losses++;
             sys_status_set(SYS_STATUS_SRC_PWR_IN, SYS_STATUS_OFF);
             // Driver do not recognize commands at this point
             regulator_deinit();

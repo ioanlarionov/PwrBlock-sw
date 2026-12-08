@@ -43,7 +43,11 @@ osStatus_t preset_read(Preset_t *p, uint8_t n) { (void)n; p->cell=(PresetPropert
 osStatus_t preset_write(Preset_t *p, uint8_t n) { (void)p; (void)n; return osOK; }
 void dac_write(float v) { (void)v; }
 void lm51772_sns_resolution_set(bool h) { (void)h; }
-void lm51772_on(void) { converter=true; event(21); }
+void lm51772_on(void) {
+    assert(regs[LM51772_REG_IVP_VOLTAGE]==126);
+    assert((regs[LM51772_REG_MFR_SPECIFIC_D3]&0xC0)==0x80);
+    converter=true; event(21);
+}
 void lm51772_off(void) { converter=false; event(20); }
 void lm51772_output_set(bool enabled) { output=enabled; if(enabled) gpio_on++; event(enabled ? 1 : 0); }
 bool lm51772_read(void *b, uint8_t reg, uint8_t *val) {
@@ -200,6 +204,25 @@ int main(int argc, char **argv) {
         regulator_drv_output_set(true); clear_trace(); regs[0xD8]&=~0x80;
         assert(regulator_drv_vout_set(20000)!=osOK);
         assert_failed(); assert(writes==0);
+    }
+    else if (!strcmp(c,"ivp")) {
+        regulator_drv_reset(); clear_trace();
+        regs[LM51772_REG_MFR_SPECIFIC_D3]=0x65;
+        assert(regulator_drv_setup(5000,300)==osOK);
+        assert(regs[LM51772_REG_MFR_SPECIFIC_D3]==0xA5);
+        assert(regs[LM51772_REG_IVP_VOLTAGE]==126);
+    }
+    else if (!strcmp(c,"ivp_write_failure") || !strcmp(c,"ivp_bad_readback") ||
+             !strcmp(c,"ivp_d3_write_failure") || !strcmp(c,"ivp_d3_bad_readback")) {
+        regulator_drv_reset(); clear_trace();
+        if (!strcmp(c,"ivp_write_failure")) fail_write=1;
+        else if (!strcmp(c,"ivp_d3_write_failure")) fail_write=2;
+        else if (!strcmp(c,"ivp_d3_bad_readback")) corrupt_read=3;
+        else corrupt_read=1;
+        assert(regulator_drv_setup(5000,300)!=osOK);
+        assert(!output && !converter && !lm_drv.is_init && !lm_drv.voltage_config_valid);
+        assert(!regulator_drv_output_get());
+        assert(regulator_drv_output_set(true)!=osOK && !output);
     }
     else assert(!"unknown test case");
     puts(c); return 0;

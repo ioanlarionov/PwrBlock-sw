@@ -15,6 +15,15 @@ extern uint8_t buffer_in[225];
 extern size_t  buffer_in_len;
 
 extern uint32_t diagnostic_reset_flags;
+extern volatile uint32_t diagnostic_pd_contracts;
+extern volatile uint32_t diagnostic_pd_losses;
+
+static scpi_result_t SCPI_PdEventsQ(scpi_t* context)
+{
+    SCPI_ResultUInt32(context, diagnostic_pd_contracts);
+    SCPI_ResultUInt32(context, diagnostic_pd_losses);
+    return SCPI_RES_OK;
+}
 
 static scpi_result_t SCPI_UptimeQ(scpi_t* context)
 {
@@ -58,6 +67,7 @@ static scpi_result_t SCPI_ButtonLedAuto(scpi_t* context)
 }
 
 const scpi_command_t scpi_commands[] = {
+    {.pattern = "DIAGnostic:PD:EVENts?", .callback = SCPI_PdEventsQ},
     {.pattern = "DIAGnostic:UPTime?", .callback = SCPI_UptimeQ},
     {.pattern = "DIAGnostic:RESet:CAUSe?", .callback = SCPI_ResetCauseQ},
     {.pattern = "DIAGnostic:LED:BUTTON:AUTO", .callback = SCPI_ButtonLedAuto},

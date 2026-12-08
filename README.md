@@ -206,6 +206,18 @@ Read-only recovery diagnostics: `DIAG:UPT?` returns milliseconds since boot;
 Reset flags are cleared immediately after capture to avoid accumulating causes
 from unrelated earlier resets. These queries neither reset nor reconfigure the DUT.
 
+The 01aeb50 fixed-DIV20 bench trial still lost USB on its first 32 to 20 V
+transition. MCU uptime and boot reset flags remained continuous; this trial does
+not establish an MCU restart. Regulator state subsequently returned to its preset.
+
+Input reverse-energy protection is now configured before enabling conversion:
+LM51772 IVP = 20.5 V (DA = 126), D3.EN_IVP = 1, D3.SEL_IVR = 0. Both registers
+are checked; setup failure leaves output and conversion disabled. Other D3 bits
+are preserved. This uses TI datasheet rev.D sections 7.3.24.5 and 8.18; it prevents
+unbounded reverse charging of a non-sinking PD input. Electrical transient margins
+still require waveform validation. `DIAG:PD:EVEN?` returns contract and loss/stop
+notification counts since boot; continuity checks compare them before and after.
+
 Rev.1 output OFF drives PB14 low before taking the driver mutex and performs
 no I2C transaction. Monitor faults inhibit ON but allow OFF. Reset disconnects
 the terminals, and ON is rejected until regulator initialization succeeds.

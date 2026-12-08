@@ -18,3 +18,9 @@ def test_voltage_range(native, case):
 @pytest.mark.parametrize("case", ["fail_reads", "fail_writes", "bad_readback", "unexpected_divider"])
 def test_range_faults(native, case):
     verify_case(native, case)
+
+
+@pytest.mark.case_name("Input reverse-energy protection configured before power-stage enable")
+@pytest.mark.parametrize("case", ["ivp", "ivp_write_failure", "ivp_bad_readback", "ivp_d3_write_failure", "ivp_d3_bad_readback"])
+def test_input_voltage_protection(native, case):
+    verify_case(native, case)
