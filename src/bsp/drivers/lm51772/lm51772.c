@@ -64,12 +64,8 @@ void lm51772_output_set(bool enabled)
     }
 }
 
-void lm51772_sns_resolution_set(bool high)
+void lm51772_shunt_fixed_20mohm_init(void)
 {
-    if (high) {
-        HAL_GPIO_WritePin(SNS_SW_GPIO_Port, SNS_SW_Pin, GPIO_PIN_RESET);
-    }
-    else {
-        HAL_GPIO_WritePin(SNS_SW_GPIO_Port, SNS_SW_Pin, GPIO_PIN_SET);
-    }
+    // PC13 high selects Q9 / 20 mOhm. GPIO boot state is also high.
+    HAL_GPIO_WritePin(SNS_SW_GPIO_Port, SNS_SW_Pin, GPIO_PIN_SET);
 }

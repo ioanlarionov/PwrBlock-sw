@@ -718,7 +718,8 @@ static void MX_GPIO_Init(void)
     __HAL_RCC_GPIOD_CLK_ENABLE();
 
     /*Configure GPIO pin Output Level */
-    HAL_GPIO_WritePin(GPIOC, SNS_SW_Pin, GPIO_PIN_RESET);
+    // R125 jumper: fixed 20 mOhm path from the first GPIO initialization.
+    HAL_GPIO_WritePin(GPIOC, SNS_SW_Pin, GPIO_PIN_SET);
     HAL_GPIO_WritePin(USBHUB_NRST_GPIO_Port, USBHUB_NRST_Pin, GPIO_PIN_RESET);
 
     /*Configure GPIO pin Output Level */

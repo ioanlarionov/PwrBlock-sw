@@ -35,10 +35,6 @@
 #define LM51772_CURRENT_MIN_MA (50)
 #define LM51772_CURRENT_MAX_MA (3200)
 
-// Select the 220 mOhm shunt up to this user setpoint, before calibration.
-#define LM51772_LOW_RANGE_MAX_SETPOINT_MA (280)
-
-
 #define LM51772_DEFAULT_V_OUT (LM51772_HI_V_MIN_VOLTAGE_MV)
 #define LM51772_DEFAULT_I_OUT (500)
 
@@ -72,9 +68,8 @@
 // R73: 60 uA ISET current requires 0.6 V, leaving more Q4 gate-drive headroom.
 #define LM51772_EXT_ILIM_CURRENT_SOURCE_R (10000.0F)
 
-// Shunt resistor value
-#define LM51772_EXT_ILIM_SENS_SHUNT_0A3_R (0.220F)
-#define LM51772_EXT_ILIM_SENS_SHUNT_3A_R  (0.020F)
+// Board 1126002 rework: R125 replaced by a jumper; R120 is the only shunt.
+#define LM51772_EXT_ILIM_FIXED_SHUNT_R (0.020F)
 
 #define LM51772_EXT_ILIM_RATIO_COEFF                                           \
     ((LM51772_EXT_ILIM_CURRENT_SOURCE_R * LM51772_GM_ISET /                    \

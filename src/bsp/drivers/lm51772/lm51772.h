@@ -63,9 +63,7 @@ void lm51772_off(void);
 void lm51772_output_set(bool enabled);
 
 /**
- * @brief Switch LM51772 ILIM shunts
- *
- * @param high - true: 200 mOm shunt is used (300 mA max)
- *             - false: 20 mOm shunt is used (3 A max)
+ * @brief Select fixed 20 mOhm shunt for board 1126002 with R125 jumper.
+ * Call during setup while conversion is disabled; current changes never call it.
  */
-void lm51772_sns_resolution_set(bool high);
+void lm51772_shunt_fixed_20mohm_init(void);

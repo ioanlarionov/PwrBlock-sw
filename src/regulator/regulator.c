@@ -108,7 +108,7 @@ osStatus_t regulator_drv_reset(void)
     lm_drv.is_drv1_en         = false;
     lm_drv.is_ext_curr_lim_en = false;
     lm_drv.mode               = REGULATOR_DRV_OUT_MODE_OFF;
-    lm_drv.sns_shunt_r        = LM51772_EXT_ILIM_SENS_SHUNT_3A_R;
+    lm_drv.sns_shunt_r        = LM51772_EXT_ILIM_FIXED_SHUNT_R;
     lm_drv.status_byte        = 0;
 
     // Init storage of calibration consts
@@ -129,6 +129,8 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
 
     do {
         lm51772_off();
+        // R125 is a jumper on board 1126002: keep Q9 selected at all times.
+        lm51772_shunt_fixed_20mohm_init();
 
         if (input_voltage_protection_setup() != osOK) break;
 
@@ -175,8 +177,13 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
         }
 
         // Disable cable drop compensation to isolate CC loop instability.
-        // Keep shunt selection and ISET scaling unchanged for the A/B test.
+        // The fixed 20 mOhm path uses the high-current CDC gain if enabled later.
         if (regulator_drv_cdc_en_set(false) != osOK) {
+            status = osError;
+            break;
+        }
+
+        if (regulator_drv_cdc_gain_set(LM51772_MFR_D8_CDC_GAIN_2000mv) != osOK) {
             status = osError;
             break;
         }
@@ -440,27 +447,8 @@ osStatus_t regulator_drv_ilim_set(uint32_t current_ma)
     lm_drv.i_calib_ma =
         constrain_f(i_calib_f, LM51772_CURRENT_MIN_MA, LM51772_CURRENT_MAX_MA);
 
-    // Lower CDC gain before selecting the 220mOhm shunt. For the 20mOhm
-    // range, raise it only after switching the shunt, avoiding gain 2
-    // with the 220mOhm shunt during either transition (R112 = 5k).
-    // Keep the user-visible range boundary independent of calibration.
-    // The calibrated current below still determines the DAC output.
-    if (current_ma <= LM51772_LOW_RANGE_MAX_SETPOINT_MA) {
-        if (regulator_drv_cdc_gain_set(LM51772_MFR_D8_CDC_GAIN_250mv) != osOK) {
-            osMutexRelease(lm_drv.mutex);
-            return osError;
-        }
-        lm51772_sns_resolution_set(true);
-        lm_drv.sns_shunt_r = LM51772_EXT_ILIM_SENS_SHUNT_0A3_R;
-    }
-    else {
-        lm51772_sns_resolution_set(false);
-        lm_drv.sns_shunt_r = LM51772_EXT_ILIM_SENS_SHUNT_3A_R;
-        if (regulator_drv_cdc_gain_set(LM51772_MFR_D8_CDC_GAIN_2000mv) != osOK) {
-            osMutexRelease(lm_drv.mutex);
-            return osError;
-        }
-    }
+    // R125 jumper build: the physical shunt is always R120 = 20 mOhm.
+    // Current changes must not touch SNS_SW or D8 (CDC gain / voltage divider).
 
     if (lm_drv.is_ext_curr_lim_en == false) {
         buf = (uint8_t)(lm_drv.i_calib_ma / LM51772_CURRENT_LIM_STEP_MA);
@@ -470,7 +458,7 @@ osStatus_t regulator_drv_ilim_set(uint32_t current_ma)
         }
     }
     else {
-        float dac_vout = lm_drv.sns_shunt_r * LM51772_EXT_ILIM_RATIO_COEFF *
+        float dac_vout = LM51772_EXT_ILIM_FIXED_SHUNT_R * LM51772_EXT_ILIM_RATIO_COEFF *
                          (float)lm_drv.i_calib_ma / 1000.0F;
         dac_write(dac_vout);
         status = osOK;

@@ -7,6 +7,8 @@
 
 static uint8_t regs[256];
 static bool output, converter;
+static unsigned shunt_init_calls;
+static float dac_voltage;
 static unsigned reads, writes, fail_read, fail_write, corrupt_read;
 static unsigned event_count, events[256], gpio_on;
 static SysStatus states[SYS_STATUS_SRC_NUM];
@@ -41,8 +43,8 @@ osStatus_t calib_const_store(CalibConst_t *c) { (void)c; return osOK; }
 osStatus_t preset_init(void) { return osOK; }
 osStatus_t preset_read(Preset_t *p, uint8_t n) { (void)n; p->cell=(PresetProperties_t){3300,500}; return osOK; }
 osStatus_t preset_write(Preset_t *p, uint8_t n) { (void)p; (void)n; return osOK; }
-void dac_write(float v) { (void)v; }
-void lm51772_sns_resolution_set(bool h) { (void)h; }
+void dac_write(float v) { dac_voltage=v; }
+void lm51772_shunt_fixed_20mohm_init(void) { assert(!converter); shunt_init_calls++; event(30); }
 void lm51772_on(void) {
     assert(regs[LM51772_REG_IVP_VOLTAGE]==126);
     assert((regs[LM51772_REG_MFR_SPECIFIC_D3]&0xC0)==0x80);
@@ -120,9 +122,52 @@ static void assert_failed(void) {
     assert(regulator_drv_output_set(true)==osErrorResource);
     assert(regulator_drv_vout_get()==5000);
 }
+static void test_fixed_current(bool enabled, bool calibrated) {
+    assert(regulator_drv_output_set(enabled)==osOK);
+    if (calibrated) {
+        lm_drv.calib_const.val.i_slope=1.033f;
+        lm_drv.calib_const.val.i_offset=33;
+    }
+    unsigned initial_shunt_calls=shunt_init_calls;
+    uint8_t d8=regs[0xD8];
+    const unsigned points[]={50,200,280,281,300,500,1500,3000,3200,3000,500,300,200};
+    for (unsigned n=0;n<sizeof(points)/sizeof(points[0]);n++) {
+        clear_trace();
+        assert(regulator_drv_ilim_set(points[n])==osOK);
+        unsigned ma=calibrated ? (unsigned)((float)points[n]*1.033f+33) : points[n];
+        if(ma>3200) ma=3200;
+        // Independent expected voltage from 20mOhm, 1mS, 10k, 15k/6k8.
+        float expected=(float)ma/1000.0f*.020f*.001f*10000.0f*(21800.0f/6800.0f);
+        assert(fabsf(dac_voltage-expected)<.00001f);
+        assert(lm_drv.i_target_ma==points[n]);
+        assert(fabsf(lm_drv.sns_shunt_r-.020f)<.000001f);
+        assert(reads==0 && writes==0 && shunt_init_calls==initial_shunt_calls);
+        assert(regs[0xD8]==d8 && (d8&0x80));
+        assert(regs[0xDA]==126 && (regs[0xD3]&0xC0)==0x80);
+        assert(output==enabled && converter);
+        for(unsigned i=0;i<event_count;i++) assert(events[i]==10);
+    }
+}
+static void test_fixed_shunt_startup(void) {
+    regulator_drv_reset(); clear_trace();
+    unsigned previous=shunt_init_calls;
+    assert(regulator_drv_setup(5000,200)==osOK);
+    assert(shunt_init_calls==previous+1 && !output && converter);
+    unsigned init=256, on=256;
+    for(unsigned i=0;i<event_count;i++) {
+        if(events[i]==30) init=i;
+        if(events[i]==21) on=i;
+    }
+    assert(init<on);
+    assert(fabsf(lm_drv.sns_shunt_r-.020f)<.000001f);
+}
 int main(int argc, char **argv) {
     assert(argc==2); fresh(); const char *c=argv[1];
-    if (!strcmp(c,"off")) test_off();
+    if (!strcmp(c,"current_off")) test_fixed_current(false, false);
+    else if (!strcmp(c,"current_on")) test_fixed_current(true, false);
+    else if (!strcmp(c,"current_calibration")) test_fixed_current(true, true);
+    else if (!strcmp(c,"fixed_shunt_startup")) test_fixed_shunt_startup();
+    else if (!strcmp(c,"off")) test_off();
     else if (!strcmp(c,"fault_off")) test_fault_off();
     else if (!strcmp(c,"uninitialized_on")) {
         assert(regulator_drv_reset()==osOK); clear_trace();
