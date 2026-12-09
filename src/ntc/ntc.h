@@ -24,3 +24,10 @@
  * @return int32_t Temperature in millidegrees Celsius.
  */
 int32_t ntc_temp_get(void);
+
+/**
+ * @brief CMFX 103F3435 nominal R/T conversion, millidegrees Celsius.
+ * Linear interpolation of the manufacturer's 1 C table; saturates at
+ * -40/+125 C outside its range. This is not a sensor fault diagnostic.
+ */
+int32_t ntc_temp_from_resistance(float resistance_ohm);

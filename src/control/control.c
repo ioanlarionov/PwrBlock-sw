@@ -208,7 +208,7 @@ scpi_result_t SCPI_MeasureTemperatureShuntQ(scpi_t* context)
 
 scpi_result_t SCPI_MeasureTemperatureTerminalQ(scpi_t* context)
 {
-    uint32_t val_mc = ntc_temp_get();
+    int32_t val_mc = ntc_temp_get();
     // Reply to query
     SCPI_ResultFloat(context, (float)val_mc / 1000.0F);
     return SCPI_RES_OK;
