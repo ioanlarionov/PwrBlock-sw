@@ -176,9 +176,8 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
             break;
         }
 
-        // Disable cable drop compensation to isolate CC loop instability.
-        // The fixed 20 mOhm path uses the high-current CDC gain if enabled later.
-        if (regulator_drv_cdc_en_set(false) != osOK) {
+        // Use cable drop compensation on the fixed 20 mOhm shunt.
+        if (regulator_drv_cdc_en_set(true) != osOK) {
             status = osError;
             break;
         }

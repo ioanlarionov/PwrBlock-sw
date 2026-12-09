@@ -48,6 +48,9 @@ void lm51772_shunt_fixed_20mohm_init(void) { assert(!converter); shunt_init_call
 void lm51772_on(void) {
     assert(regs[LM51772_REG_IVP_VOLTAGE]==126);
     assert((regs[LM51772_REG_MFR_SPECIFIC_D3]&0xC0)==0x80);
+    uint8_t d8 = regs[LM51772_REG_MFR_SPECIFIC_D8];
+    assert(d8 & LM51772_MFR_SPECIFIC_D8_EN_CDC);
+    assert((d8 & LM51772_MFR_SPECIFIC_D8_CDC_GAIN_Msk) == LM51772_MFR_D8_CDC_GAIN_2000mv);
     converter=true; event(21);
 }
 void lm51772_off(void) { converter=false; event(20); }
