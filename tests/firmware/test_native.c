@@ -55,6 +55,12 @@ void lm51772_on(void) {
 }
 void lm51772_off(void) { converter=false; event(20); }
 void lm51772_output_set(bool enabled) { output=enabled; if(enabled) gpio_on++; event(enabled ? 1 : 0); }
+static uint32_t output_epoch;
+bool lm51772_output_get(void) { return output; }
+uint32_t lm51772_output_generation(void) { return output_epoch; }
+void lm51772_output_set_guarded(bool enabled,uint32_t epoch) {
+    lm51772_output_set(enabled && epoch==output_epoch);
+}
 bool lm51772_read(void *b, uint8_t reg, uint8_t *val) {
     (void)b; reads++; event(100+reg);
     if (reads==fail_read) return false;
@@ -271,6 +277,12 @@ int main(int argc, char **argv) {
         assert(!output && !converter && !lm_drv.is_init && !lm_drv.voltage_config_valid);
         assert(!regulator_drv_output_get());
         assert(regulator_drv_output_set(true)!=osOK && !output);
+    }
+    else if (!strcmp(c,"stale_on")) {
+        regulator_output_set(true);
+        output_epoch++; /* fault + explicit reset happened while this ON was queued */
+        regulator_fsm_check_queue(); assert(!output);
+        regulator_output_set(true); regulator_fsm_check_queue(); assert(output);
     }
     else assert(!"unknown test case");
     puts(c); return 0;

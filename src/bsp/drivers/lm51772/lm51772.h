@@ -67,3 +67,12 @@ void lm51772_output_set(bool enabled);
  * Call during setup while conversion is disabled; current changes never call it.
  */
 void lm51772_shunt_fixed_20mohm_init(void);
+
+/* Output safety interlock. trip is ISR-safe; rearm NEVER enables the output. */
+void lm51772_output_trip(void);
+uint32_t lm51772_output_generation(void);
+bool lm51772_output_rearm(uint32_t generation);
+bool lm51772_output_get(void);
+bool lm51772_alert_active(void);
+
+void lm51772_output_set_guarded(bool enabled, uint32_t generation);

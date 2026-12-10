@@ -1,0 +1,5 @@
+title = "PwrBlock protection software verification"
+tests_name = "OVP OCP OPP OTP native tests"
+[database]
+storage_type = "json"
+storage_path = "reports/current"

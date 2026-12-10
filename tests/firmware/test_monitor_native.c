@@ -10,13 +10,13 @@
 static float reference_current, scpi_current;
 osStatus_t osMutexAcquire(osMutexId_t m, uint32_t t) { (void)m; (void)t; return osOK; }
 osStatus_t osMutexRelease(osMutexId_t m) { (void)m; return osOK; }
-osStatus_t osSemaphoreAcquire(osSemaphoreId_t s, uint32_t t) { (void)s; (void)t; return osOK; }
+osStatus_t osSemaphoreAcquire(osSemaphoreId_t s, uint32_t t) { (void)s; return t==0 ? osErrorResource : osOK; }
 osSemaphoreId_t osSemaphoreNew(uint32_t a, uint32_t b, const osSemaphoreAttr_t *c) { (void)a; (void)b; (void)c; abort(); }
 osMutexId_t osMutexNew(const osMutexAttr_t *a) { (void)a; abort(); }
 osStatus_t osSemaphoreRelease(osSemaphoreId_t a) { (void)a; abort(); }
 osStatus_t osDelay(uint32_t a) { (void)a; abort(); }
 void exti_register_cb(ExtiConsumer a, ExtiCallback b, ExtiCallback c) { (void)a; (void)b; (void)c; abort(); }
-void sys_status_set(SysStatusEventSource a, SysStatus b) { (void)a; (void)b; abort(); }
+void sys_status_set(SysStatusEventSource a, SysStatus b) { (void)a; (void)b; }
 void ina229_init(float a, Callback b) { (void)a; (void)b; abort(); }
 void ina229_serialize_rst(uint8_t *a) { (void)a; abort(); }
 void ina229_serialize_shunt_cal(float a, uint8_t *b) { (void)a; (void)b; abort(); }
@@ -35,10 +35,22 @@ float ina229_deserialize_power(const uint8_t *d) { (void)d; return 0; }
 float ina229_deserialize_dietemp(const uint8_t *d) { (void)d; return 25000; }
 size_t SCPI_ResultFloat(scpi_t *context, float val) { (void)context; scpi_current=val; return 1; }
 
+void lm51772_output_trip(void) {}
+void protection_io_fault(void) { abort(); }
+uint32_t protection_faults(void) { return 0; }
+void protection_poll(void) {}
+void protection_init(const ProtectionIo *io) { (void)io; abort(); }
+bool protection_clear(void) { abort(); }
+bool protection_set(ProtectionKind k,uint32_t v) { (void)k; (void)v; abort(); }
+uint32_t protection_get(ProtectionKind k) { (void)k; abort(); }
+uint32_t protection_min(ProtectionKind k) { (void)k; abort(); }
+uint32_t protection_max(ProtectionKind k) { (void)k; abort(); }
+double protection_effective(ProtectionKind k) { (void)k; abort(); }
 int main(int argc, char **argv) {
     assert(argc==2);
     int32_t ma=atoi(argv[1]);
     reference_current=(float)ma/1000.0f;
+    monitor_io_mtx=(void *)1;
     fsm_measure();
     assert(monitor_current_get()==ma);
     assert(SCPI_MeasureCurrentQ(NULL)==SCPI_RES_OK);

@@ -54,14 +54,65 @@ void lm51772_off(void)
     HAL_GPIO_WritePin(LM_EN_GPIO_Port, LM_EN_Pin, GPIO_PIN_RESET);
 }
 
+/* Starts inhibited before the RTOS or monitor initialization. */
+static volatile bool     output_inhibited = true;
+static volatile uint32_t output_generation;
+
+bool lm51772_alert_active(void)
+{
+    return HAL_GPIO_ReadPin(INA_ALERT_GPIO_Port, INA_ALERT_Pin) ==
+           GPIO_PIN_RESET;
+}
+
+void lm51772_output_trip(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    output_inhibited = true;
+    ++output_generation;
+    HAL_GPIO_WritePin(OUT_EN_MCU_GPIO_Port, OUT_EN_MCU_Pin, GPIO_PIN_RESET);
+    __set_PRIMASK(primask);
+}
+
+uint32_t lm51772_output_generation(void)
+{
+    return output_generation;
+}
+
+bool lm51772_output_rearm(uint32_t generation)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    bool allowed = generation == output_generation && !lm51772_alert_active();
+    if (allowed) output_inhibited = false;
+    __set_PRIMASK(primask);
+    return allowed;
+}
+
+bool lm51772_output_get(void)
+{
+    return !output_inhibited && !lm51772_alert_active() &&
+           HAL_GPIO_ReadPin(OUT_EN_MCU_GPIO_Port, OUT_EN_MCU_Pin) ==
+               GPIO_PIN_SET;
+}
+
+void lm51772_output_set_guarded(bool enabled, uint32_t generation)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    bool allow = enabled && generation == output_generation &&
+                 !output_inhibited && !lm51772_alert_active();
+    HAL_GPIO_WritePin(
+        OUT_EN_MCU_GPIO_Port,
+        OUT_EN_MCU_Pin,
+        allow ? GPIO_PIN_SET : GPIO_PIN_RESET
+    );
+    __set_PRIMASK(primask);
+}
+
 void lm51772_output_set(bool enabled)
 {
-    if (enabled) {
-        HAL_GPIO_WritePin(OUT_EN_MCU_GPIO_Port, OUT_EN_MCU_Pin, GPIO_PIN_SET);
-    }
-    else {
-        HAL_GPIO_WritePin(OUT_EN_MCU_GPIO_Port, OUT_EN_MCU_Pin, GPIO_PIN_RESET);
-    }
+    lm51772_output_set_guarded(enabled, lm51772_output_generation());
 }
 
 void lm51772_shunt_fixed_20mohm_init(void)

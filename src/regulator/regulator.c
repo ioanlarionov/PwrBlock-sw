@@ -300,6 +300,11 @@ osStatus_t regulator_drv_conv_en_set(bool is_enabled)
 
 osStatus_t regulator_drv_output_set(bool is_enabled)
 {
+    return regulator_drv_output_set_generation(is_enabled,lm51772_output_generation());
+}
+
+osStatus_t regulator_drv_output_set_generation(bool is_enabled, uint32_t generation)
+{
     // Rev.1 uses PB14 and U17, not the unconnected LM51772 DRV1 pin.
     // OFF must not wait for an I2C transaction or driver mutex.
     if (!is_enabled) {
@@ -316,7 +321,12 @@ osStatus_t regulator_drv_output_set(bool is_enabled)
     const bool notify_off = !is_enabled && lm_drv.mode != REGULATOR_DRV_OUT_MODE_OFF;
     if (!is_enabled) lm_drv.mode = REGULATOR_DRV_OUT_MODE_OFF;
     if (is_enabled) {
-        lm51772_output_set(true);
+        lm51772_output_set_guarded(true,generation);
+        lm_drv.is_drv1_en = lm51772_output_get();
+        if (!lm_drv.is_drv1_en) {
+            osMutexRelease(lm_drv.mutex);
+            return osErrorResource;
+        }
     }
     osMutexRelease(lm_drv.mutex);
     if (notify_off && lm_drv.callbacks.on_mode_change) {
@@ -330,7 +340,7 @@ bool regulator_drv_output_get(void)
     bool val = false;
     // Acquire driver mutex
     if (osMutexAcquire(lm_drv.mutex, osWaitForever) == osOK) {
-        val = lm_drv.is_drv1_en;
+        val = lm51772_output_get();
     }
 
     // Release driver mutex
@@ -521,12 +531,12 @@ osStatus_t regulator_drv_mode_poll(void)
         // Check is VOUT unit in off state
         if (val & LM51772_STATUS_BYTE_OFF_Msk) {
             // Device NOT providing VOUT
-            new_mode = lm_drv.is_drv1_en ? REGULATOR_DRV_OUT_MODE_CC :
+            new_mode = lm51772_output_get() ? REGULATOR_DRV_OUT_MODE_CC :
                                            REGULATOR_DRV_OUT_MODE_OFF;
         }
         else {
             // Device providing VOUT
-            new_mode = lm_drv.is_drv1_en ? REGULATOR_DRV_OUT_MODE_CV :
+            new_mode = lm51772_output_get() ? REGULATOR_DRV_OUT_MODE_CV :
                                            REGULATOR_DRV_OUT_MODE_OFF;
         }
 

@@ -56,51 +56,9 @@ uint32_t monitor_power_get(void);
  */
 uint32_t monitor_dietemp_get(void);
 
-/**
- * @brief Setter for fuse mode state.
- *
- * @param state True - fuse on, false - fuse off.
- */
-void monitor_fuse_state_set(bool state);
-
-/**
- * @brief Getter of fuse mode state.
- *
- * @return true Fuse on.
- * @return false Fuse off.
- */
-bool monitor_fuse_state_get(void);
-
-/**
- * @brief Setter for fuse current limit.
- *
- * @param val Value in milliamperes.
- */
-void monitor_fuse_current_set(uint32_t val);
-
-/**
- * @brief Getter of fuse current limit.
- *
- * @return uint32_t Value in milliamperes.
- */
-uint32_t monitor_fuse_current_get(void);
-
-/**
- * @brief Getter of fuse current min limit.
- *
- * @return uint32_t Value in milliamperes.
- */
-uint32_t monitor_fuse_current_min_get(void);
-
-/**
- * @brief Getter of fuse current max limit.
- *
- * @return uint32_t Value in milliamperes.
- */
-uint32_t monitor_fuse_current_max_get(void);
-
-/**
- * @brief Clear fuse alert event.
- *
- */
-void monitor_fuse_clear(void);
+#include "protection.h"
+bool     monitor_protection_set(ProtectionKind kind, uint32_t value);
+uint32_t monitor_protection_get(ProtectionKind kind);
+double   monitor_protection_effective(ProtectionKind kind);
+uint32_t monitor_protection_faults(void);
+bool     monitor_protection_clear(void);

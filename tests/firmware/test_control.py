@@ -3,7 +3,7 @@ from modules.native import verify_case
 
 
 @pytest.mark.case_name("OFF independent of I2C and monitor faults")
-@pytest.mark.parametrize("case", ["off", "fault_off", "uninitialized_on", "reset", "poll_error"])
+@pytest.mark.parametrize("case", ["off", "fault_off", "uninitialized_on", "reset", "poll_error", "stale_on"])
 def test_output_disable(native, case):
     verify_case(native, case)
 

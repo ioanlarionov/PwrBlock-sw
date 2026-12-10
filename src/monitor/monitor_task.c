@@ -15,6 +15,8 @@
  */
 
 #include "monitor_task.h"
+#include "bsp/drivers/lm51772/lm51772.h"
+#include "protection.h"
 
 #include "regulator/regulator_task.h"
 
@@ -24,10 +26,6 @@
 #include "sys_status/sys_status.h"
 
 #include <cmsis_os2.h>
-
-#define MONITOR_FUSE_CURRENT_MIN     (1U)
-#define MONITOR_FUSE_CURRENT_MAX     (5000U)
-#define MONITOR_FUSE_CURRENT_DEFAULT (100U)
 
 #define MONITOR_SHUNT_OHM         (0.030F)
 #define MONITOR_SHUNT_MAX_CURRENT (5.0F)
@@ -48,16 +46,19 @@ typedef struct
     uint32_t vshunt_mv;
     int32_t  current_ma;
     uint32_t power_mw;
-    uint32_t fuse_current_ma;
     uint32_t dietemp_mc;
-    bool     is_fuse_en;
 } Monitor;
 
 static Monitor      mon;
 static MonitorState fsm_state;
 
-// Written from EXTI ISR context, read from the monitor task loop
-static volatile bool is_alert;
+static osMutexId_t monitor_io_mtx;
+static void        sync_protection_status(void);
+
+static void wait_conversion(void)
+{
+    osDelay(60);
+}
 
 static osSemaphoreId_t monitor_sem;
 static osMutexId_t     monitor_mtx;
@@ -73,7 +74,6 @@ static bool write(Ina229RegisterName reg, uint8_t* tx_data);
 static void spi_txrx_cplt_cb(void);
 
 static void alert_set_cb(void);
-static void alert_clear_cb(void);
 
 void monitor_app_task(void* argument)
 {
@@ -82,17 +82,18 @@ void monitor_app_task(void* argument)
     monitor_sem = osSemaphoreNew(1, 0, NULL);
     monitor_mtx = osMutexNew(NULL);
 
-    // Init driver
-    init();
-
-    // Register alert pin callbacks
-    exti_register_cb(EXTI_CONSUMER_INA229, alert_clear_cb, alert_set_cb);
-
-    // Left only for debug purposes
-    uint8_t mnf_id[2] = {0};
-    uint8_t dev_id[2] = {0};
-    read(INA229_REG_MANUFACTURER_ID, mnf_id);
-    read(INA229_REG_DEVICE_ID, dev_id);
+    monitor_io_mtx = osMutexNew(NULL);
+    exti_register_cb(EXTI_CONSUMER_INA229, NULL, alert_set_cb);
+    lm51772_output_trip();
+    osMutexAcquire(monitor_io_mtx, osWaitForever);
+    if (!init())
+        protection_io_fault();
+    else {
+        const ProtectionIo io = {read, write, wait_conversion};
+        protection_init(&io);
+    }
+    sync_protection_status();
+    osMutexRelease(monitor_io_mtx);
 
     // Init FSM
     fsm_state = MONITOR_STATE_CHECK_ALERT;
@@ -163,70 +164,62 @@ uint32_t monitor_dietemp_get(void)
     return val;
 }
 
-void monitor_fuse_state_set(bool state)
+static bool lock_io(void)
 {
-    if (osMutexAcquire(monitor_mtx, MONITOR_MUTEX_TIMEOUT_MS) == osOK) {
-        mon.is_fuse_en = state;
-        osMutexRelease(monitor_mtx);
-    }
+    return monitor_io_mtx &&
+           osMutexAcquire(monitor_io_mtx, osWaitForever) == osOK;
 }
 
-bool monitor_fuse_state_get(void)
+static void sync_protection_status(void)
 {
-    bool val = 0;
-    if (osMutexAcquire(monitor_mtx, MONITOR_MUTEX_TIMEOUT_MS) == osOK) {
-        val = mon.is_fuse_en;
-        osMutexRelease(monitor_mtx);
-    }
-    return val;
+    sys_status_set(
+        SYS_STATUS_SRC_MONITOR,
+        protection_faults() ? SYS_STATUS_FAULT : SYS_STATUS_OK
+    );
 }
 
-void monitor_fuse_current_set(uint32_t val)
+bool monitor_protection_set(ProtectionKind kind, uint32_t value)
 {
-    // Validating
-    if (val > MONITOR_FUSE_CURRENT_MAX) {
-        val = MONITOR_FUSE_CURRENT_MAX;
-    }
-    else if (val < MONITOR_FUSE_CURRENT_MIN) {
-        val = MONITOR_FUSE_CURRENT_MIN;
-    }
-
-    if (osMutexAcquire(monitor_mtx, MONITOR_MUTEX_TIMEOUT_MS) == osOK) {
-        mon.fuse_current_ma = val;
-        osMutexRelease(monitor_mtx);
-
-        // Calc overvoltage on shunt for selected current
-        float vshunt_thr = ((float)val / 1000.0F) * MONITOR_SHUNT_OHM;
-        // Update monitor driver threshold
-        uint8_t sovl[2];
-        ina229_serialize_sovl(vshunt_thr, sovl);
-        write(INA229_REG_SOVL, sovl);
-    }
+    if (!lock_io()) return false;
+    bool result = protection_set(kind, value);
+    sync_protection_status();
+    osMutexRelease(monitor_io_mtx);
+    return result;
 }
 
-uint32_t monitor_fuse_current_get(void)
+uint32_t monitor_protection_get(ProtectionKind kind)
 {
-    uint32_t val = 0;
-    if (osMutexAcquire(monitor_mtx, MONITOR_MUTEX_TIMEOUT_MS) == osOK) {
-        val = mon.fuse_current_ma;
-        osMutexRelease(monitor_mtx);
-    }
-    return val;
+    if (!lock_io()) return 0;
+    uint32_t result = protection_get(kind);
+    osMutexRelease(monitor_io_mtx);
+    return result;
 }
 
-uint32_t monitor_fuse_current_min_get(void)
+double monitor_protection_effective(ProtectionKind kind)
 {
-    return MONITOR_FUSE_CURRENT_MIN;
+    if (!lock_io()) return 0;
+    double result = protection_effective(kind);
+    osMutexRelease(monitor_io_mtx);
+    return result;
 }
 
-uint32_t monitor_fuse_current_max_get(void)
+uint32_t monitor_protection_faults(void)
 {
-    return MONITOR_FUSE_CURRENT_MAX;
+    if (!lock_io()) return PROT_MONITOR;
+    protection_poll();
+    uint32_t result = protection_faults();
+    sync_protection_status();
+    osMutexRelease(monitor_io_mtx);
+    return result;
 }
 
-void monitor_fuse_clear(void)
+bool monitor_protection_clear(void)
 {
-    sys_status_set(SYS_STATUS_SRC_MONITOR, SYS_STATUS_OK);
+    if (!lock_io()) return false;
+    bool result = protection_clear();
+    sync_protection_status();
+    osMutexRelease(monitor_io_mtx);
+    return result;
 }
 
 static bool init(void)
@@ -264,18 +257,12 @@ static bool init(void)
         return false;
     }
 
-    // Default fuse config
-    monitor_fuse_state_set(false);
-    monitor_fuse_current_set(MONITOR_FUSE_CURRENT_MAX);
-
-    // Default alert state
-    is_alert = false;
-
     return true;
 }
 
 static bool read(Ina229RegisterName reg, uint8_t* rx_data)
 {
+    while (osSemaphoreAcquire(monitor_sem, 0) == osOK) {}
     if (ina229_reg_read(reg, rx_data) == false) {
         // Fail on communication transaction start
         return false;
@@ -294,6 +281,7 @@ static bool read(Ina229RegisterName reg, uint8_t* rx_data)
 
 static bool write(Ina229RegisterName reg, uint8_t* tx_data)
 {
+    while (osSemaphoreAcquire(monitor_sem, 0) == osOK) {}
     if (ina229_reg_write(reg, tx_data) == false) {
         // Fail on communication transaction start
         return false;
@@ -315,22 +303,11 @@ static void spi_txrx_cplt_cb(void)
 
 static void fsm_check_alert(void)
 {
-    uint8_t raw_diag_alrt[2];
-    if (is_alert) {
-
-        bool read_complete = read(INA229_REG_DIAG_ALRT, raw_diag_alrt);
-
-        if (read_complete) {
-            // Check shunt overvoltage threshold alert
-            if (mon.is_fuse_en) {
-                if (ina229_diag_check(raw_diag_alrt, INA229_DIAG_SHNTOL)) {
-                    // System status update
-                    sys_status_set(SYS_STATUS_SRC_MONITOR, SYS_STATUS_FAULT);
-                }
-            }
-        }
+    if (lock_io()) {
+        protection_poll();
+        sync_protection_status();
+        osMutexRelease(monitor_io_mtx);
     }
-
     fsm_state = MONITOR_STATE_MEASURE;
 }
 
@@ -342,6 +319,7 @@ static void fsm_measure(void)
     uint8_t raw_power[3];
     uint8_t raw_dietemp[2];
 
+    if (!lock_io()) return;
     bool read_complete = true;
     read_complete &= read(INA229_REG_VBUS, raw_vbus);
     read_complete &= read(INA229_REG_VSHUNT, raw_vshunt);
@@ -352,25 +330,23 @@ static void fsm_measure(void)
     if (read_complete) {
         osMutexAcquire(monitor_mtx, osWaitForever);
 
-        mon.vbus_mv   = (uint32_t)ina229_deserialize_vbus(raw_vbus);
-        mon.vshunt_mv = (uint32_t)ina229_deserialize_vshunt(raw_vshunt);
-        mon.current_ma =
-            (int32_t)(ina229_deserialize_current(raw_curr) * 1000);
+        mon.vbus_mv    = (uint32_t)ina229_deserialize_vbus(raw_vbus);
+        mon.vshunt_mv  = (uint32_t)ina229_deserialize_vshunt(raw_vshunt);
+        mon.current_ma = (int32_t)(ina229_deserialize_current(raw_curr) * 1000);
         mon.power_mw   = (uint32_t)(ina229_deserialize_power(raw_power) * 1000);
         mon.dietemp_mc = (uint32_t)(ina229_deserialize_dietemp(raw_dietemp));
 
         osMutexRelease(monitor_mtx);
     }
 
+    if (!read_complete) protection_io_fault();
+    sync_protection_status();
+    osMutexRelease(monitor_io_mtx);
     fsm_state = MONITOR_STATE_CHECK_ALERT;
 }
 
 static void alert_set_cb(void)
 {
-    is_alert = true;
-}
-
-static void alert_clear_cb(void)
-{
-    is_alert = false;
+    lm51772_output_trip(
+    );  // ISR: no queues, locks or SPI; hold PB14 LOW immediately
 }

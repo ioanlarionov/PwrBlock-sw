@@ -305,3 +305,5 @@ float regulator_drv_calib_i_offset_get(void);
  * @return osStatus_t osOk - setting done, osError - setting fail.
  */
 osStatus_t regulator_drv_calib_store(void);
+
+osStatus_t regulator_drv_output_set_generation(bool enabled,uint32_t generation);

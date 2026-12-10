@@ -91,6 +91,7 @@ bool ina229_reg_write(Ina229RegisterName addr, uint8_t* src)
     ina.tx_buf[0] = (addr << 2) | INA229_WRITE_BIT;
     // Setup total frame size
     ina.frame_size = INA229_REG_SIZE[addr] + 1;
+    ina.rx_dst = NULL; // A write has no destination; never reuse an old stack pointer.
     // Copy target value of register to tx_buff
     memcpy(&ina.tx_buf[1], src, INA229_REG_SIZE[addr]);
     // Start transaction
@@ -225,7 +226,7 @@ void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef* hspi)
     if (hspi->Instance == INA229_SPI) {
         // Up CS line
         HAL_GPIO_WritePin(INA_SPI_NSS_GPIO_Port, INA_SPI_NSS_Pin, GPIO_PIN_SET);
-        memcpy(ina.rx_dst, &ina.rx_buf[1], ina.frame_size - 1);
+        if (ina.rx_dst != NULL) memcpy(ina.rx_dst, &ina.rx_buf[1], ina.frame_size - 1);
         ina.cb_transfer_cmplt();
     }
 }

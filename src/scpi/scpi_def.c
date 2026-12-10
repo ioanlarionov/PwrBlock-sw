@@ -1,6 +1,7 @@
 #include "scpi_def.h"
 #include "indication/indication.h"
 #include "control/control.h"
+#include "control/protection_control.h"
 #include "scpi/scpi.h"
 #include "bsp/periph_setup/Inc/main.h"
 #include <stdio.h>
@@ -211,6 +212,15 @@ const scpi_command_t scpi_commands[] = {
      .pattern  = "[SOURce]:CURRent:PROTection:CLEar",
      .callback = SCPI_CurrentProtectionClear,
      },
+    {.pattern="[SOURce]:VOLTage:PROTection:LEVel", .callback=SCPI_VoltageProtectionLevel},
+    {.pattern="[SOURce]:VOLTage:PROTection:LEVel?", .callback=SCPI_VoltageProtectionLevelQ},
+    {.pattern="[SOURce]:POWer:PROTection:LEVel", .callback=SCPI_PowerProtectionLevel},
+    {.pattern="[SOURce]:POWer:PROTection:LEVel?", .callback=SCPI_PowerProtectionLevelQ},
+    {.pattern="[SOURce]:TEMPerature:PROTection:LEVel?", .callback=SCPI_TemperatureProtectionLevelQ},
+    {.pattern="OUTPut:PROTection:TRIPped?", .callback=SCPI_ProtectionTrippedQ},
+    {.pattern="OUTPut:PROTection:REASon?", .callback=SCPI_ProtectionReasonQ},
+    {.pattern="OUTPut:PROTection:CLEar", .callback=SCPI_ProtectionClear},
+    {.pattern="OUTPut:PROTection:EFFective?", .callback=SCPI_ProtectionEffectiveQ},
     // LM51772 status byte
     {
      .pattern  = "SOURce:STATus?",

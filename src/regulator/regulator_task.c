@@ -17,6 +17,7 @@
 #include "regulator_task.h"
 
 #include "regulator.h"
+#include "bsp/drivers/lm51772/lm51772.h"
 #include "sys_status/sys_status.h"
 
 #include "storage/preset.h"
@@ -47,6 +48,7 @@ typedef enum
 typedef struct
 {
     RegulatorCmd cmd;
+    uint32_t output_generation;
 
     union
     {
@@ -196,7 +198,8 @@ uint32_t regulator_i_min_get(void)
 void regulator_output_set(bool val)
 {
     RegulatorQueueMessage msg = {
-        .cmd = REGULATOR_CMD_SET_OUT_EN, .value.u = val
+        .cmd = REGULATOR_CMD_SET_OUT_EN, .value.u = val,
+        .output_generation = lm51772_output_generation()
     };
     osMessageQueuePut(regulator_q, &msg, 0U, 0U);
 }
@@ -210,6 +213,7 @@ void regulator_output_toggle(void)
 {
     RegulatorQueueMessage msg;
     msg.cmd     = REGULATOR_CMD_SET_OUT_EN;
+    msg.output_generation = lm51772_output_generation();
     msg.value.u = regulator_drv_output_get() ? false : true;
 
     osMessageQueuePut(regulator_q, &msg, 0U, 0U);
@@ -326,8 +330,9 @@ static void regulator_fsm_check_queue(void)
             case REGULATOR_CMD_SET_OUT_EN: {
                 // Faults inhibit ON only. OFF must always reach PB14.
                 if (!msg.value.u ||
-                    sys_status_get(SYS_STATUS_SRC_MONITOR) != SYS_STATUS_FAULT) {
-                    if (regulator_drv_output_set((bool)msg.value.u) == osOK &&
+                    (msg.output_generation == lm51772_output_generation() &&
+                     sys_status_get(SYS_STATUS_SRC_MONITOR) != SYS_STATUS_FAULT)) {
+                    if (regulator_drv_output_set_generation((bool)msg.value.u,msg.output_generation) == osOK &&
                         !msg.value.u) {
                         sys_status_set(SYS_STATUS_SRC_REGULATOR, SYS_STATUS_OFF);
                     }
