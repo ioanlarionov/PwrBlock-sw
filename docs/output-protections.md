@@ -46,6 +46,10 @@ CC/CV settings, calibration coefficients and the PD budget do not change these l
 5. Explicit clear keeps PB14 LOW, checks configuration/readback, waits a full conversion
    cycle and checks all comparator conditions. OTP clear is rejected at or above 80 C.
    Successful clear only removes the inhibit; it never raises PB14.
+6. A short physical button press with a retained fault calls the same explicit-clear
+   path and is consumed, whether clear succeeds or is rejected. A separate later
+   press toggles output. The press captures the output generation before checking
+   faults, so a concurrent trip/clear cannot convert an old press into a new ON.
 
 At boot the GPIO inhibit is already active. Only verified threshold/configuration writes
 and a fresh temperature/conversion check can arm the output. Hot restart stays inhibited.

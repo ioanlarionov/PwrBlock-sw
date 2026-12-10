@@ -1,5 +1,6 @@
 #include "control/protection_control.c"
 #include "monitor/protection.c"
+#include "button/button_action.c"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -12,6 +13,8 @@ static bool     gate, inhibited = true, line_low, fail_writes, bad_readback,
 static unsigned generation, transactions, fail_at;
 static char     response[256];
 static size_t   response_len;
+static unsigned button_clear_calls, queued_commands, queued_generation;
+static bool queued_enable, trip_during_get, clear_during_get;
 
 static uint16_t flags_for(unsigned mask)
 {
@@ -127,7 +130,97 @@ uint32_t monitor_protection_faults(void)
 
 bool monitor_protection_clear(void)
 {
+    button_clear_calls++;
     return protection_clear();
+}
+
+bool regulator_output_get(void)
+{
+    if (trip_during_get) {
+        physical_flags = 64;
+        conversion();
+        protection_poll();
+        physical_flags = 0;
+        if (clear_during_get) assert(protection_clear());
+    }
+    return gate;
+}
+
+void regulator_output_set_generation(bool enabled, uint32_t n)
+{
+    queued_commands++;
+    queued_enable = enabled;
+    queued_generation = n;
+}
+
+static void dispatch_button_command(void)
+{
+    /* Same generation/inhibit contract exercised on the real GPIO driver by
+     * drivers_native.c; model the delayed RTOS queue consumption here. */
+    if (!queued_commands) return;
+    gate = queued_enable && queued_generation == generation &&
+           !inhibited && !line_low;
+    queued_commands = 0;
+}
+
+static void check_button(const char* scenario, unsigned mask)
+{
+    if (!strcmp(scenario, "button_normal")) {
+        button_short_press();
+        dispatch_button_command();
+        assert(gate && !button_clear_calls);
+        button_short_press();
+        dispatch_button_command();
+        assert(!gate && !button_clear_calls);
+        return;
+    }
+    if (!strcmp(scenario, "button_race")) {
+        trip_during_get = true;
+        clear_during_get = mask != 0;
+        button_short_press();
+        dispatch_button_command();
+        assert(!gate && !button_clear_calls);
+        return;
+    }
+    if (!strcmp(scenario, "button_queued_race")) {
+        button_short_press();
+        physical_flags = 64;
+        conversion();
+        protection_poll();
+        physical_flags = 0;
+        assert(protection_clear());
+        dispatch_button_command();
+        assert(!gate);
+        return;
+    }
+    if (!strcmp(scenario, "button_hot")) {
+        regs[6] = (uint16_t)mask;
+        protection_poll();
+    }
+    else if (!strcmp(scenario, "button_monitor")) {
+        protection_io_fault();
+    }
+    else {
+        physical_flags = flags_for(mask);
+        conversion();
+        protection_poll();
+        if (!strcmp(scenario, "button_cleared")) physical_flags = 0;
+    }
+    assert(faults && !gate);
+    button_short_press();
+    assert(button_clear_calls == 1 && !queued_commands && !gate);
+    if (!strcmp(scenario, "button_cleared")) {
+        assert(!faults);
+        button_short_press();
+        assert(button_clear_calls == 1 && queued_commands == 1);
+        dispatch_button_command();
+        assert(gate);
+    }
+    else {
+        assert(faults);
+        button_short_press();
+        assert(button_clear_calls == 2 && !queued_commands && !gate);
+    }
 }
 
 static size_t scpi_write(scpi_t* c, const char* s, size_t n)
@@ -207,7 +300,10 @@ int main(int argc, char** argv)
     unsigned    n = (unsigned)atoi(argv[2]);
     if (!strcmp(s, "init_failure")) fail_at = n;
     fresh(!strcmp(s, "hot_boot") ? 10240 : 3200);
-    if (!strcmp(s, "defaults")) {
+    if (!strncmp(s, "button_", 7)) {
+        check_button(s, n);
+    }
+    else if (!strcmp(s, "defaults")) {
         assert(!faults && !inhibited && !gate);
         assert(
             regs[12] == 30000 && regs[14] == 10560 && regs[17] == 12288 &&

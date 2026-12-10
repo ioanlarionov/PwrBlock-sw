@@ -108,6 +108,9 @@ uint32_t regulator_i_min_get(void);
  */
 void regulator_output_set(bool val);
 
+/* Preserve the generation of a user action across monitor checks/queueing. */
+void regulator_output_set_generation(bool val, uint32_t generation);
+
 /**
  * @brief Get DC-DC driver out state.
  *

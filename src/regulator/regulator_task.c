@@ -197,9 +197,14 @@ uint32_t regulator_i_min_get(void)
 
 void regulator_output_set(bool val)
 {
+    regulator_output_set_generation(val, lm51772_output_generation());
+}
+
+void regulator_output_set_generation(bool val, uint32_t generation)
+{
     RegulatorQueueMessage msg = {
         .cmd = REGULATOR_CMD_SET_OUT_EN, .value.u = val,
-        .output_generation = lm51772_output_generation()
+        .output_generation = generation
     };
     osMessageQueuePut(regulator_q, &msg, 0U, 0U);
 }

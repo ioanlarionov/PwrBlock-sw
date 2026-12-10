@@ -15,10 +15,9 @@
  */
 
 #include "button_task.h"
+#include "button_action.h"
 
 #include "bsp/drivers/exti/exti.h"
-
-#include "regulator/regulator_task.h"
 
 #include <cmsis_os2.h>
 #include <stdbool.h>
@@ -60,7 +59,7 @@ void button_app_task(void* argument)
         uint32_t duration = osKernelGetTickCount() - press_time;
 
         if (duration < BUTTON_PRESS_THRESHOLD) {
-            regulator_output_toggle();
+            button_short_press();
         }
         else {
             // Long press
