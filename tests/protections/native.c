@@ -306,7 +306,7 @@ int main(int argc, char** argv)
     else if (!strcmp(s, "defaults")) {
         assert(!faults && !inhibited && !gate);
         assert(
-            regs[12] == 30000 && regs[14] == 10560 && regs[17] == 12288 &&
+            regs[12] == 30000 && regs[14] == 10560 && regs[17] == 14080 &&
             regs[16] == 10240
         );
         assert((regs[11] & 0xF000) == 0x8000);
@@ -441,6 +441,21 @@ int main(int argc, char** argv)
         assert(send("CURR:PROT:LEV? MIN\n"));
         assert(fabs(atof(response) - .01) < 1e-8);
     }
+    else if (!strcmp(s, "scpi_opp_110")) {
+        scpi_start();
+        assert(send("POW:PROT:LEV? MAX\n"));
+        assert(fabs(atof(response) - 110.0) < 1e-8);
+        assert(send("POW:PROT:LEV 96\n"));
+        assert(regs[17] == 12288);
+        assert(send("POW:PROT:LEV 110\n"));
+        assert(regs[17] == 14080);
+        assert(send("POW:PROT:LEV?\n"));
+        assert(fabs(atof(response) - 110.0) < 1e-8);
+        assert(!send("POW:PROT:LEV 110.01\n"));
+        assert(regs[17] == 14080 && requested[2] == 110000);
+        assert(requested[0] == 33000 && requested[1] == 5000);
+        assert(!gate && !faults);
+    }
     else if (!strcmp(s, "scpi_invalid")) {
         scpi_start();
         const char* invalid[] = {
@@ -452,14 +467,14 @@ int main(int argc, char** argv)
             "CURR:PROT:LEV 0.015\n",
             "CURR:PROT:LEV 6\n",
             "VOLT:PROT:LEV 34\n",
-            "POW:PROT:LEV 97\n",
+            "POW:PROT:LEV 110.01\n",
             "CURR:PROT:LEV 1V\n"
         };
         for (unsigned j = 0; j < sizeof(invalid) / sizeof(*invalid); j++)
             assert(!send(invalid[j]));
         assert(
             requested[0] == 33000 && requested[1] == 5000 &&
-            requested[2] == 96000
+            requested[2] == 110000
         );
     }
     else if (!strcmp(s, "scpi_faults")) {

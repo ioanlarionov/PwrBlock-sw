@@ -11,8 +11,10 @@
 #define ALERT_CONFIG_MASK 0xF000U
 #define TEMP_80C          10240
 static const uint32_t           minimum[]   = {1000, 10, 10, 80000};
-static const uint32_t           maximum[]   = {33000, 5000, 96000, 80000};
-static const uint32_t           defaults[]  = {33000, 5000, 96000, 80000};
+/* Owner-authorized 1126002 diagnostic threshold (2026-12-11).
+ * OPP margin only: CV/CC limits and PD working-power budget are unchanged. */
+static const uint32_t           maximum[]   = {33000, 5000, 110000, 80000};
+static const uint32_t           defaults[]  = {33000, 5000, 110000, 80000};
 static const Ina229RegisterName registers[] = {
     INA229_REG_BOVL,
     INA229_REG_SOVL,

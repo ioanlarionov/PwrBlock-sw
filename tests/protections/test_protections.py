@@ -47,3 +47,7 @@ def test_gpio_interlock(driver_native):
 @pytest.mark.case_name("INA229 writes do not corrupt the previous read destination")
 def test_spi_write_destination(driver_native):
     check(driver_native,"spi_write_destination")
+
+@pytest.mark.case_name("Diagnostic OPP 110 W: SCPI boundary and exact register scaling")
+def test_opp_110w_boundary(native):
+    check(native, "scpi_opp_110")
