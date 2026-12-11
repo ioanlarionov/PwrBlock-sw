@@ -57,7 +57,13 @@ static void        sync_protection_status(void);
 
 static void wait_conversion(void)
 {
-    osDelay(60);
+    /* The free-running ADC may be midway through an averaging window.
+     * Two windows guarantee one entirely fresh result after threshold/clear:
+     * 2 * 16 * (1052 + 1052 + 1052) us = 100.992 ms.
+     * 110 ms includes the INA229 +/-1% oscillator tolerance and RTOS rounding.
+     * This is recheck waiting, not an added delay in the ALERT interrupt path.
+     */
+    osDelay(110);
 }
 
 static osSemaphoreId_t monitor_sem;

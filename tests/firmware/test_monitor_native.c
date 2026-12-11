@@ -8,13 +8,15 @@
 #include "current_callback.h"
 
 static float reference_current, scpi_current;
+static bool allow_wait;
+static uint32_t waited_ms;
 osStatus_t osMutexAcquire(osMutexId_t m, uint32_t t) { (void)m; (void)t; return osOK; }
 osStatus_t osMutexRelease(osMutexId_t m) { (void)m; return osOK; }
 osStatus_t osSemaphoreAcquire(osSemaphoreId_t s, uint32_t t) { (void)s; return t==0 ? osErrorResource : osOK; }
 osSemaphoreId_t osSemaphoreNew(uint32_t a, uint32_t b, const osSemaphoreAttr_t *c) { (void)a; (void)b; (void)c; abort(); }
 osMutexId_t osMutexNew(const osMutexAttr_t *a) { (void)a; abort(); }
 osStatus_t osSemaphoreRelease(osSemaphoreId_t a) { (void)a; abort(); }
-osStatus_t osDelay(uint32_t a) { (void)a; abort(); }
+osStatus_t osDelay(uint32_t a) { assert(allow_wait); waited_ms=a; return osOK; }
 void exti_register_cb(ExtiConsumer a, ExtiCallback b, ExtiCallback c) { (void)a; (void)b; (void)c; abort(); }
 void sys_status_set(SysStatusEventSource a, SysStatus b) { (void)a; (void)b; }
 void ina229_init(float a, Callback b) { (void)a; (void)b; abort(); }
@@ -48,6 +50,14 @@ uint32_t protection_max(ProtectionKind k) { (void)k; abort(); }
 double protection_effective(ProtectionKind k) { (void)k; abort(); }
 int main(int argc, char **argv) {
     assert(argc==2);
+    if (!strcmp(argv[1], "averaged_wait")) {
+        allow_wait=true;
+        wait_conversion();
+        /* Worst-case two windows with -1% oscillator frequency. */
+        assert(waited_ms * 1000.0 >= 2.0 * 16 * 3 * 1052 / .99);
+        assert(waited_ms <= 150);
+        return 0;
+    }
     int32_t ma=atoi(argv[1]);
     reference_current=(float)ma/1000.0f;
     monitor_io_mtx=(void *)1;

@@ -7,7 +7,7 @@
 #include "bsp/drivers/lm51772/lm51772.h"
 #include <stddef.h>
 
-#define ALERT_CONFIG      0x8000U /* ALATCH=1, fast/unaveraged, active-low */
+#define ALERT_CONFIG      0xA000U /* ALATCH=1, SLOWALERT=1, active-low */
 #define ALERT_CONFIG_MASK 0xF000U
 #define TEMP_80C          10240
 static const uint32_t           minimum[]   = {1000, 10, 10, 80000};
@@ -145,7 +145,7 @@ void protection_init(const ProtectionIo* io)
         protection_io_fault();
         return;
     }
-    /* Wait for a full 16-sample V/I/T sequence, including hot boot. */
+    /* Wait for a fresh complete averaged V/I/T window, including hot boot. */
     bus.wait_conversion();
     if (!check_configuration()) {
         protection_io_fault();

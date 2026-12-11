@@ -51,3 +51,12 @@ def test_spi_write_destination(driver_native):
 @pytest.mark.case_name("Diagnostic OPP 110 W: SCPI boundary and exact register scaling")
 def test_opp_110w_boundary(native):
     check(native, "scpi_opp_110")
+
+@pytest.mark.case_name("A new averaged fault during clear keeps the output inhibited")
+@pytest.mark.parametrize("reason",[1,2,4,8],ids=["OVP","OCP","OPP","OTP"])
+def test_averaged_clear(native,reason):
+    check(native,"clear_averaged_fault",reason)
+
+@pytest.mark.case_name("Lost SLOWALERT configuration blocks fault reset")
+def test_lost_slowalert(native):
+    check(native,"lost_slowalert")

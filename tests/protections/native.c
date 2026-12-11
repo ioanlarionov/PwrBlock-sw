@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint16_t regs[64], physical_flags;
+static uint16_t regs[64], physical_flags, delayed_flags;
 static bool     gate, inhibited = true, line_low, fail_writes, bad_readback,
                   rearm_race;
 static unsigned generation, transactions, fail_at;
@@ -83,6 +83,8 @@ static bool write_reg(Ina229RegisterName reg, uint8_t* b)
 
 static void conversion(void)
 {
+    physical_flags |= delayed_flags;
+    delayed_flags = 0;
     regs[11] |= physical_flags;
     if ((int16_t)regs[6] > 10240) regs[11] |= 128;
     if (regs[11] & 0xFC) {
@@ -309,7 +311,8 @@ int main(int argc, char** argv)
             regs[12] == 30000 && regs[14] == 10560 && regs[17] == 14080 &&
             regs[16] == 10240
         );
-        assert((regs[11] & 0xF000) == 0x8000);
+        assert((regs[11] & 0xF000) == 0xA000);
+        assert(regs[1] == 0xFB6A); /*16 averages,1052 us V/I/T unchanged.*/
         try_on();
         assert(gate);
     }
@@ -331,6 +334,25 @@ int main(int argc, char** argv)
         assert(!gate && !faults);
         try_on();
         assert(gate);
+    }
+    else if (!strcmp(s, "clear_averaged_fault")) {
+        physical_flags = flags_for(n);
+        conversion();
+        protection_poll();
+        physical_flags = 0;
+        delayed_flags = flags_for(n); /* New averaged fault arrives during recheck. */
+        assert(!protection_clear());
+        assert((faults & n) == n && !gate && inhibited);
+        physical_flags = 0;
+        assert(protection_clear());
+        assert(!faults && !gate); /* Clearing still never enables output. */
+    }
+    else if (!strcmp(s, "lost_slowalert")) {
+        regs[11] &= ~(1U << 13);
+        assert(!protection_clear());
+        assert(faults & PROT_MONITOR);
+        try_on();
+        assert(!gate);
     }
     else if (!strcmp(s, "hot_boot")) {
         assert(faults & PROT_OTP);
