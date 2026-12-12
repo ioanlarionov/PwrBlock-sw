@@ -557,8 +557,10 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
     const uint32_t step = high ? LM51772_HI_V_VOLTAGE_STEP_MV :
                                 LM51772_LO_V_VOLTAGE_STEP_MV;
     if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) return osError;
-    const float calibrated = (float)voltage_mv * lm_drv.calib_const.val.v_slope +
-                             lm_drv.calib_const.val.v_offset;
+    // Select by requested voltage, before calibration and quantization.
+    const CalibConstProperties_t* c = &lm_drv.calib_const.val;
+    const float calibrated = (float)voltage_mv * (high ? c->v_slope : c->low_slope) +
+                             (high ? c->v_offset : c->low_offset);
     const uint32_t calibrated_mv = constrain_f(calibrated, v_min, v_max);
     const uint16_t code = (uint16_t)(calibrated_mv / step);
     uint8_t d8 = 0, d0 = 0, check = 0;
@@ -883,6 +885,32 @@ float regulator_drv_calib_v_offset_get(void)
     // Release driver mutex
     osMutexRelease(lm_drv.mutex);
     return val;
+}
+
+osStatus_t regulator_drv_calib_low_set(bool slope, float value)
+{
+    if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) return osError;
+    osStatus_t status = osError;
+    if (!lm_drv.calib_const_is_write_prot && !lm51772_output_get() &&
+        !changing_divider) {
+        if (slope && value >= 0.8F && value <= 1.2F) {
+            lm_drv.calib_const.val.low_slope = value;
+            status = osOK;
+        } else if (!slope && value >= -500.F && value <= 500.F) {
+            lm_drv.calib_const.val.low_offset = value;
+            status = osOK;
+        }
+    }
+    osMutexRelease(lm_drv.mutex);
+    return status;
+}
+
+float regulator_drv_calib_low_get(bool slope)
+{
+    if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) return 0.F;
+    float value = slope ? lm_drv.calib_const.val.low_slope : lm_drv.calib_const.val.low_offset;
+    osMutexRelease(lm_drv.mutex);
+    return value;
 }
 
 osStatus_t regulator_drv_calib_i_slope_set(float val)

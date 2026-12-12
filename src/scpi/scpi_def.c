@@ -336,6 +336,22 @@ const scpi_command_t scpi_commands[] = {
      .callback = SCPI_CalibrationVoltageOffset},
     {.pattern  = "CALibration:VOLTage:OFFSet?",
      .callback = SCPI_CalibrationVoltageOffsetQ},
+    {.pattern  = "CALibration:VOLTage:HIGH:SLOPe",
+     .callback = SCPI_CalibrationVoltageSlope},
+    {.pattern  = "CALibration:VOLTage:HIGH:SLOPe?",
+     .callback = SCPI_CalibrationVoltageSlopeQ},
+    {.pattern  = "CALibration:VOLTage:HIGH:OFFSet",
+     .callback = SCPI_CalibrationVoltageOffset},
+    {.pattern  = "CALibration:VOLTage:HIGH:OFFSet?",
+     .callback = SCPI_CalibrationVoltageOffsetQ},
+    {.pattern  = "CALibration:VOLTage:LOW:SLOPe",
+     .callback = SCPI_CalibrationLowSlope},
+    {.pattern  = "CALibration:VOLTage:LOW:SLOPe?",
+     .callback = SCPI_CalibrationLowSlopeQ},
+    {.pattern  = "CALibration:VOLTage:LOW:OFFSet",
+     .callback = SCPI_CalibrationLowOffset},
+    {.pattern  = "CALibration:VOLTage:LOW:OFFSet?",
+     .callback = SCPI_CalibrationLowOffsetQ},
     {.pattern  = "CALibration:CURRent:SLOPe",
      .callback = SCPI_CalibrationCurrentSlope},
     {.pattern  = "CALibration:CURRent:SLOPe?",
@@ -346,6 +362,7 @@ const scpi_command_t scpi_commands[] = {
      .callback = SCPI_CalibrationCurrentOffsetQ},
     {.pattern = "CALibration:STORe", .callback = SCPI_CalibrationStore},
 
+    {.pattern = "CALibration:STORe?", .callback = SCPI_CalibrationStoreQ},
     SCPI_CMD_LIST_END
 };
 

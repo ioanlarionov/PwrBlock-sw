@@ -348,3 +348,8 @@ scpi_result_t SCPI_CalibrationCurrentOffsetQ(scpi_t* context);
  * @return scpi_result_t
  */
 scpi_result_t SCPI_CalibrationStore(scpi_t* context);
+scpi_result_t SCPI_CalibrationStoreQ(scpi_t* context);
+scpi_result_t SCPI_CalibrationLowSlope(scpi_t* context);
+scpi_result_t SCPI_CalibrationLowSlopeQ(scpi_t* context);
+scpi_result_t SCPI_CalibrationLowOffset(scpi_t* context);
+scpi_result_t SCPI_CalibrationLowOffsetQ(scpi_t* context);

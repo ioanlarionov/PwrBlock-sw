@@ -18,6 +18,35 @@
 
 #include "storage.h"
 #include "storage_def.h"
+#include <stddef.h>
+#include <string.h>
+
+enum {
+    BASE = STORAGE_CALIB_CONST_START + STORAGE_IS_INIT_FLAG_SIZE,
+    LEGACY_SIZE = offsetof(CalibConstProperties_t, low_slope),
+    LOW_SIZE = sizeof(CalibConstProperties_t) - LEGACY_SIZE
+};
+_Static_assert(LEGACY_SIZE == 16 && LOW_SIZE == 12, "calibration EEPROM layout");
+_Static_assert(STORAGE_TOTAL_SIZE <= 128, "stay within writable EEPROM");
+
+// Domain-separated CRC32 covers only the additional DIV10 record.
+static uint32_t low_crc(const CalibConst_t* c)
+{
+    uint32_t crc = 0x44495631U;
+    for (unsigned i = LEGACY_SIZE; i < offsetof(CalibConstProperties_t, low_crc); i++) {
+        crc ^= c->raw[i];
+        for (unsigned bit = 0; bit < 8; bit++)
+            crc = (crc >> 1) ^ ((crc & 1U) ? 0xEDB88320U : 0U);
+    }
+    return ~crc;
+}
+
+static bool low_valid(const CalibConst_t* c)
+{
+    return c->val.low_slope >= 0.8F && c->val.low_slope <= 1.2F &&
+           c->val.low_offset >= -500.F && c->val.low_offset <= 500.F;
+}
+
 
 const float CALIB_CONST_DEFAULT_SLOPE  = 1.0F;
 const float CALIB_CONST_DEFAULT_OFFSET = 0.0F;
@@ -26,6 +55,8 @@ static void calib_const_set_defaults(CalibConst_t* instance)
 {
     instance->val.v_slope  = CALIB_CONST_DEFAULT_SLOPE;
     instance->val.v_offset = CALIB_CONST_DEFAULT_OFFSET;
+    instance->val.low_slope = CALIB_CONST_DEFAULT_SLOPE;
+    instance->val.low_offset = CALIB_CONST_DEFAULT_OFFSET;
     instance->val.i_slope  = CALIB_CONST_DEFAULT_SLOPE;
     instance->val.i_offset = CALIB_CONST_DEFAULT_OFFSET;
 }
@@ -68,12 +99,27 @@ osStatus_t calib_const_init(CalibConst_t* instance)
 
 osStatus_t calib_const_store(CalibConst_t* src)
 {
-    uint8_t addr = STORAGE_CALIB_CONST_START + STORAGE_IS_INIT_FLAG_SIZE;
-    return storage_write(addr, src->raw, sizeof(CalibConstProperties_t));
+    if (!low_valid(src)) return osError;
+    CalibConst_t previous;
+    if (storage_read(BASE, previous.raw, sizeof previous.raw) != osOK) return osError;
+    src->val.low_crc = low_crc(src);
+    // DIV10-only calibration must not rewrite voltage DIV20 or current data.
+    if (memcmp(previous.raw, src->raw, LEGACY_SIZE) &&
+        storage_write(BASE, src->raw, LEGACY_SIZE) != osOK) return osError;
+    if (memcmp(previous.raw + LEGACY_SIZE, src->raw + LEGACY_SIZE, LOW_SIZE) &&
+        storage_write(BASE + LEGACY_SIZE, src->raw + LEGACY_SIZE, LOW_SIZE) != osOK)
+        return osError;
+    if (storage_read(BASE, previous.raw, sizeof previous.raw) != osOK) return osError;
+    return memcmp(previous.raw, src->raw, sizeof previous.raw) ? osError : osOK;
 }
 
 osStatus_t calib_const_recall(CalibConst_t* dst)
 {
-    uint8_t addr = STORAGE_CALIB_CONST_START + STORAGE_IS_INIT_FLAG_SIZE;
-    return storage_read(addr, dst->raw, sizeof(CalibConstProperties_t));
+    if (storage_read(BASE, dst->raw, sizeof dst->raw) != osOK) return osError;
+    if (dst->val.low_crc != low_crc(dst) || !low_valid(dst)) {
+        // Old firmware only stored DIV20 and current. Migrate in RAM.
+        dst->val.low_slope = dst->val.v_slope;
+        dst->val.low_offset = dst->val.v_offset;
+    }
+    return osOK;
 }

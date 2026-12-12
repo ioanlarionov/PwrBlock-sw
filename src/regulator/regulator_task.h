@@ -215,3 +215,6 @@ float regulator_calib_i_offset_get(void);
  *
  */
 void regulator_calib_store(void);
+bool regulator_calib_store_verified(void);
+bool regulator_calib_low_set(bool slope, float value);
+float regulator_calib_low_get(bool slope);

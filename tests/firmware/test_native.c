@@ -53,7 +53,7 @@ osStatus_t osMessageQueueReset(osMessageQueueId_t q) { (void)q; have_message = f
 void sys_status_set(SysStatusEventSource s, SysStatus v) { states[s] = v; }
 SysStatus sys_status_get(SysStatusEventSource s) { return states[s]; }
 osStatus_t calib_const_init(CalibConst_t *c) {
-    c->val = (CalibConstProperties_t){.v_slope=1, .i_slope=1}; return osOK;
+    c->val = (CalibConstProperties_t){.v_slope=1, .i_slope=1, .low_slope=1}; return osOK;
 }
 osStatus_t calib_const_store(CalibConst_t *c) { (void)c; return osOK; }
 osStatus_t preset_init(void) { return osOK; }
@@ -268,7 +268,15 @@ int main(int argc, char **argv) {
         assert(!output && lm_en && voltage_code()==100 && regulator_drv_divider()==10);
         lm_drv.calib_const.val.v_slope=1.0068f; lm_drv.calib_const.val.v_offset=-64;
         assert(regulator_drv_vout_set(4000)==osOK);
-        assert(voltage_code()==396 && regulator_drv_divider()==10);
+        assert(voltage_code()==400 && regulator_drv_divider()==10);
+        assert(regulator_drv_calib_low_set(false,-25.f)!=osOK);
+        assert(regulator_drv_calib_is_write_prot_set(false)==osOK);
+        assert(regulator_drv_calib_low_set(true,1.006f)==osOK);
+        assert(regulator_drv_calib_low_set(false,-25.f)==osOK);
+        assert(regulator_drv_calib_low_set(false,501.f)!=osOK);
+        assert(regulator_drv_calib_low_set(true,0.f)!=osOK);
+        assert(regulator_drv_vout_set(4000)==osOK && voltage_code()==399);
+        assert(regulator_drv_vout_set(1000)==osOK && voltage_code()==100);
         assert(regulator_drv_vout_set(4020)==osOK);
         assert(voltage_code()==199 && regulator_drv_divider()==20);
     }

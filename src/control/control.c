@@ -409,3 +409,41 @@ scpi_result_t SCPI_CalibrationStore(scpi_t* context)
     regulator_calib_store();
     return SCPI_RES_OK;
 }
+
+scpi_result_t SCPI_CalibrationStoreQ(scpi_t* context)
+{
+    SCPI_ResultBool(context, regulator_calib_store_verified());
+    return SCPI_RES_OK;
+}
+
+static scpi_result_t low_coefficient(scpi_t* context, bool slope)
+{
+    float value;
+    if (!SCPI_ParamFloat(context, &value, TRUE) ||
+        !(slope ? (value >= 0.8F && value <= 1.2F) :
+                  (value >= -500.F && value <= 500.F)) ||
+        !regulator_calib_low_set(slope, value)) return SCPI_RES_ERR;
+    return SCPI_RES_OK;
+}
+
+scpi_result_t SCPI_CalibrationLowSlope(scpi_t* context)
+{
+    return low_coefficient(context, true);
+}
+
+scpi_result_t SCPI_CalibrationLowOffset(scpi_t* context)
+{
+    return low_coefficient(context, false);
+}
+
+scpi_result_t SCPI_CalibrationLowSlopeQ(scpi_t* context)
+{
+    SCPI_ResultFloat(context, regulator_calib_low_get(true));
+    return SCPI_RES_OK;
+}
+
+scpi_result_t SCPI_CalibrationLowOffsetQ(scpi_t* context)
+{
+    SCPI_ResultFloat(context, regulator_calib_low_get(false));
+    return SCPI_RES_OK;
+}

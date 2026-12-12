@@ -26,6 +26,10 @@ typedef struct __attribute__((packed))
     float v_offset;
     float i_slope;
     float i_offset;
+    // Keep the original four floats at their existing EEPROM offsets.
+    float low_slope;
+    float low_offset;
+    uint32_t low_crc;
 } CalibConstProperties_t;
 
 typedef union __attribute__((aligned(4)))

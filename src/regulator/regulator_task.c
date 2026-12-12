@@ -39,6 +39,8 @@ typedef enum
     REGULATOR_CMD_PRESET_STORE,
     REGULATOR_CMD_V_SLOPE_SET,
     REGULATOR_CMD_V_OFFSET_SET,
+    REGULATOR_CMD_LOW_SLOPE_SET,
+    REGULATOR_CMD_LOW_OFFSET_SET,
     REGULATOR_CMD_I_SLOPE_SET,
     REGULATOR_CMD_I_OFFSET_SET,
     REGULATOR_CMD_CALIB_CONST_WP_SET,
@@ -292,8 +294,31 @@ float regulator_calib_i_offset_get(void)
     return regulator_drv_calib_i_offset_get();
 }
 
+static volatile bool calibration_stored;
+
+bool regulator_calib_store_verified(void)
+{
+    return calibration_stored;
+}
+
+bool regulator_calib_low_set(bool slope, float value)
+{
+    if (regulator_calib_wp_get() || regulator_output_get()) return false;
+    RegulatorQueueMessage msg = {
+        .cmd = slope ? REGULATOR_CMD_LOW_SLOPE_SET : REGULATOR_CMD_LOW_OFFSET_SET,
+        .value.f = value
+    };
+    return osMessageQueuePut(regulator_q, &msg, 0U, 0U) == osOK;
+}
+
+float regulator_calib_low_get(bool slope)
+{
+    return regulator_drv_calib_low_get(slope);
+}
+
 void regulator_calib_store(void)
 {
+    calibration_stored = false;
     RegulatorQueueMessage msg = {
         .cmd = REGULATOR_CMD_CALIB_CONST_STORE, .value.u = 0
     };
@@ -380,6 +405,11 @@ static void regulator_fsm_check_queue(void)
                 regulator_drv_calib_v_offset_set(msg.value.f);
                 break;
             }
+            case REGULATOR_CMD_LOW_SLOPE_SET:
+            case REGULATOR_CMD_LOW_OFFSET_SET:
+                regulator_drv_calib_low_set(msg.cmd == REGULATOR_CMD_LOW_SLOPE_SET,
+                                            msg.value.f);
+                break;
             case REGULATOR_CMD_I_SLOPE_SET: {
                 regulator_drv_calib_i_slope_set(msg.value.f);
                 break;
@@ -389,10 +419,11 @@ static void regulator_fsm_check_queue(void)
                 break;
             }
             case REGULATOR_CMD_CALIB_CONST_STORE: {
-                regulator_drv_calib_store();
+                calibration_stored = regulator_drv_calib_store() == osOK;
                 break;
             }
             case REGULATOR_CMD_CALIB_CONST_WP_SET: {
+                if (!msg.value.u) calibration_stored = false;
                 regulator_drv_calib_is_write_prot_set((bool)msg.value.u);
                 break;
             }

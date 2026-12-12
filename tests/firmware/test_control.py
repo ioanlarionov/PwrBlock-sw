@@ -24,3 +24,10 @@ def test_range_faults(native, case):
 @pytest.mark.parametrize("case", ["ivp", "ivp_write_failure", "ivp_bad_readback", "ivp_d3_write_failure", "ivp_d3_bad_readback"])
 def test_input_voltage_protection(native, case):
     verify_case(native, case)
+
+
+@pytest.mark.case_name("DIV10 EEPROM migration, independent writes, readback and CRC fallback")
+def test_divider_storage(tmp_path):
+    import subprocess
+    from modules.native import build_native
+    subprocess.run([build_native(tmp_path, "test_storage_native.c")], check=True)

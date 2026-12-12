@@ -261,6 +261,8 @@ osStatus_t regulator_drv_calib_is_write_prot_set(bool state);
  * @return osStatus_t osOk - setting done, osError - setting fail.
  */
 osStatus_t regulator_drv_calib_v_slope_set(float val);
+osStatus_t regulator_drv_calib_low_set(bool slope, float value);
+float regulator_drv_calib_low_get(bool slope);
 
 /**
  * @brief Getter for voltage slope.
