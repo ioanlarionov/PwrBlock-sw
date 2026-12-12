@@ -23,6 +23,10 @@ add_subdirectory(lib)
 
 # Main app
 add_executable(power_block)
+option(DIV_TRACE_ISOLATED "Inhibit Q10 for the attended divider trace" OFF)
+if(DIV_TRACE_ISOLATED)
+    target_compile_definitions(power_block PRIVATE DIV_TRACE_ISOLATED)
+endif()
 include_directories(power_block src)
 
 set(FIRMWARE_VERSION

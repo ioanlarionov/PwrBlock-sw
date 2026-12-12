@@ -269,6 +269,27 @@ int main(int argc, char **argv) {
         assert(regulator_drv_vout_set(4020)==osOK);
         assert(voltage_code()==199 && regulator_drv_divider()==20);
     }
+    else if (!strcmp(c,"divider_trace")) {
+        assert(regulator_drv_vout_set(4020)==osOK);
+        assert(regulator_drv_output_set(true)==osOK);
+        regs[LM51772_REG_STATUS_BYTE] = 8;
+        assert(regulator_drv_vout_set(4000)!=osOK);
+        assert(!output && !converter);
+        assert(regulator_drv_vout_set(5000)==osOK);
+        DividerTrace t = regulator_drv_trace();
+        assert(t.stage == 8 && t.fault == 3 && t.reg == 0x78 && t.mask == 255);
+        assert(t.expected == 0 && t.actual == 8 && t.status_before == 0);
+        assert(t.status_final == 8 && t.elapsed_ms == 330);
+        fresh();
+        fail_read = 1;
+        assert(regulator_drv_vout_set(4000)!=osOK);
+        t = regulator_drv_trace();
+        assert(t.stage == 1 && t.fault == 1 && t.reg == 0xD0 && t.status_final == 256);
+        fresh();
+        assert(regulator_drv_vout_set(4000)==osOK);
+        t = regulator_drv_trace();
+        assert(t.stage == 10 && t.fault == 0 && t.status_final == 0 && !output);
+    }
     else if (!strcmp(c,"threshold")) {
         expect_voltage(23490); expect_voltage(23500); expect_voltage(23520);
         assert(regulator_drv_vout_set(23501)==osOK); assert(regs[0xD8]&0x80);

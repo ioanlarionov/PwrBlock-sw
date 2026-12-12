@@ -26,6 +26,21 @@ static scpi_result_t SCPI_DividerQ(scpi_t* context)
     return SCPI_RES_OK;
 }
 
+static scpi_result_t SCPI_DividerTraceQ(scpi_t* context)
+{
+    DividerTrace t = regulator_drv_trace();
+    SCPI_ResultUInt32(context, t.stage);
+    SCPI_ResultUInt32(context, t.fault);
+    SCPI_ResultUInt32(context, t.reg);
+    SCPI_ResultUInt32(context, t.mask);
+    SCPI_ResultUInt32(context, t.expected);
+    SCPI_ResultUInt32(context, t.actual);
+    SCPI_ResultUInt32(context, t.status_before);
+    SCPI_ResultUInt32(context, t.status_final);
+    SCPI_ResultUInt32(context, t.elapsed_ms);
+    return SCPI_RES_OK;
+}
+
 static scpi_result_t SCPI_DividerTimingQ(scpi_t* context)
 {
     uint32_t count, stop, select;
@@ -85,6 +100,7 @@ static scpi_result_t SCPI_ButtonLedAuto(scpi_t* context)
 }
 
 const scpi_command_t scpi_commands[] = {
+    {.pattern = "DIAGnostic:DIVider:TRACe?", .callback = SCPI_DividerTraceQ},
     {.pattern = "DIAGnostic:DIVider:TIMing?", .callback = SCPI_DividerTimingQ},
     {.pattern = "DIAGnostic:DIVider?", .callback = SCPI_DividerQ},
     {.pattern = "DIAGnostic:PD:EVENts?", .callback = SCPI_PdEventsQ},

@@ -111,6 +111,10 @@ void lm51772_output_set_guarded(bool enabled, uint32_t generation)
 {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
+#ifdef DIV_TRACE_ISOLATED
+    // Keep the terminal gate low for all paths including button and queued ON.
+    enabled = false;
+#endif
     bool allow = enabled && generation == output_generation &&
                  !output_inhibited && !lm51772_alert_active();
     HAL_GPIO_WritePin(

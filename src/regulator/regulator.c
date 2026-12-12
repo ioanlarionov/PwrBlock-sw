@@ -379,13 +379,53 @@ void regulator_drv_timing(uint32_t *count, uint32_t *stop, uint32_t *select)
     *select = last_select_ms;
 }
 
+// Only the regulator task populates this trace. Publish the entire attempt
+// under the normal driver mutex. No extra bus traffic in the switching path.
+static DividerTrace trace_work, trace_last;
+
+DividerTrace regulator_drv_trace(void)
+{
+    DividerTrace snapshot = {0};
+    if (osMutexAcquire(lm_drv.mutex, osWaitForever) == osOK) {
+        snapshot = trace_last;
+        osMutexRelease(lm_drv.mutex);
+    }
+    return snapshot;
+}
+
+static bool failed_at(uint8_t fault, uint8_t reg, uint8_t mask, uint8_t expected, uint8_t actual)
+{
+    if (changing_divider) {
+        trace_work.fault = fault;
+        trace_work.reg = reg;
+        trace_work.mask = mask;
+        trace_work.expected = expected;
+        trace_work.actual = actual;
+    }
+    return false;
+}
+
+static bool stage_read(uint8_t reg, uint8_t *value, uint8_t mask, uint8_t expected)
+{
+    if (read(reg, value) != osOK) return failed_at(1, reg, mask, expected, 0);
+    if (changing_divider && reg == LM51772_REG_STATUS_BYTE) trace_work.status_final = *value;
+    if ((*value & mask) != expected) return failed_at(3, reg, mask, expected, *value);
+    return true;
+}
+
+static bool stage_write(uint8_t reg, uint8_t value)
+{
+    return write(reg, &value) == osOK || failed_at(2, reg, 0xff, value, 0);
+}
+
 static bool isolated(const DividerTransition *t)
 {
-    return !lm51772_output_get() && !lm51772_alert_active() &&
+    bool ok = !lm51772_output_get() && !lm51772_alert_active() &&
            sys_status_get(SYS_STATUS_SRC_PWR_IN) == SYS_STATUS_OK &&
            sys_status_get(SYS_STATUS_SRC_MONITOR) == SYS_STATUS_OK &&
            t->contracts && t->contracts == diagnostic_pd_contracts &&
            t->losses == diagnostic_pd_losses;
+    return ok || failed_at(4, 0, 0, 0, 0);
 }
 
 // Only the regulator task writes LM settings. Leave the mutex available for
@@ -396,7 +436,8 @@ static bool wait_isolated(const DividerTransition *t, uint32_t ms, uint32_t *ela
     const uint32_t freq = osKernelGetTickFreq();
     const uint32_t step = (freq * DIVIDER_PAUSE_MS + 999U) / 1000U;
     do {
-        if (!isolated(t) || osDelay(step) != osOK) return false;
+        if (!isolated(t)) return false;
+        if (osDelay(step) != osOK) return failed_at(5, 0, 0, 0, 0);
     } while (osKernelGetTickCount() - start < (freq * ms + 999U) / 1000U);
     if (elapsed) *elapsed = (osKernelGetTickCount() - start) * 1000U / freq;
     return isolated(t);
@@ -405,7 +446,7 @@ static bool wait_isolated(const DividerTransition *t, uint32_t ms, uint32_t *ela
 static bool matches(uint8_t reg, uint8_t mask, uint8_t expected)
 {
     uint8_t value;
-    return read(reg, &value) == osOK && (value & mask) == expected;
+    return stage_read(reg, &value, mask, expected);
 }
 
 static bool code_matches(uint16_t code)
@@ -417,8 +458,8 @@ static bool code_matches(uint16_t code)
 static bool write_code(uint16_t code)
 {
     uint8_t msb = code >> 8, lsb = code & 0xff;
-    return write(LM51772_REG_VOUT_TARGET1_MSB, &msb) == osOK &&
-           write(LM51772_REG_VOUT_TARGET1_LSB, &lsb) == osOK && code_matches(code);
+    return stage_write(LM51772_REG_VOUT_TARGET1_MSB, msb) &&
+           stage_write(LM51772_REG_VOUT_TARGET1_LSB, lsb) && code_matches(code);
 }
 
 static bool verify_stage(const DividerTransition *t, uint8_t d0, uint8_t d8, uint16_t code)
@@ -445,46 +486,58 @@ static bool change_divider(bool high, uint16_t final_code)
     const unsigned old_step = high ? 10 : 20;
     const uint16_t park = DIVIDER_PARK_MV / old_step;
     const uint16_t next = DIVIDER_PARK_MV / (high ? 20 : 10);
-    if (!lm_drv.voltage_config_valid || !lm_drv.is_ext_curr_lim_en ||
-        read(LM51772_REG_MFR_SPECIFIC_D0, &running) != osOK || !(running & 1) ||
-        read(LM51772_REG_MFR_SPECIFIC_D8, &old_d8) != osOK ||
-        (old_d8 & 0xf0) != (high ? 0x70 : 0xf0) ||
-        !verify_stage(&t, running, old_d8, lm_drv.v_calib_mv / old_step) ||
-        !write_code(park) || !wait_isolated(&t, 100, NULL) ||
+    trace_work.stage = 1;
+    if (!lm_drv.voltage_config_valid || !lm_drv.is_ext_curr_lim_en)
+        return failed_at(6, 0, 0, 0, 0);
+    if (!stage_read(LM51772_REG_MFR_SPECIFIC_D0, &running, 1, 1) ||
+        !stage_read(LM51772_REG_MFR_SPECIFIC_D8, &old_d8, 0xf0, high ? 0x70 : 0xf0) ||
+        !verify_stage(&t, running, old_d8, lm_drv.v_calib_mv / old_step)) return false;
+
+    trace_work.stage = 2;
+    if (!write_code(park) || !wait_isolated(&t, 100, NULL) ||
         !verify_stage(&t, running, old_d8, park)) return false;
 
     uint32_t stop_ms, select_ms;
     uint8_t stopped = running & ~LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk;
     uint8_t target = old_d8 ^ LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk;
     lm51772_off();
-    if (write(LM51772_REG_MFR_SPECIFIC_D0, &stopped) != osOK ||
+    trace_work.stage = 3;
+    if (!stage_write(LM51772_REG_MFR_SPECIFIC_D0, stopped) ||
         !verify_stage(&t, stopped, old_d8, park) ||
         !wait_isolated(&t, DIVIDER_PAUSE_MS, &stop_ms) ||
         !verify_stage(&t, stopped, old_d8, park)) return false;
 
+    trace_work.stage = 4;
     // Avoid even a stopped DIV20/code 330 pair. Rewrite both bytes after D8.
     if (high && (!write_code(next) || !verify_stage(&t, stopped, old_d8, next)))
         return false;
-    if (write(LM51772_REG_MFR_SPECIFIC_D8, &target) != osOK ||
+    if (!stage_write(LM51772_REG_MFR_SPECIFIC_D8, target) ||
         !matches(LM51772_REG_MFR_SPECIFIC_D8, 0xff, target) ||
         !matches(LM51772_REG_MFR_SPECIFIC_D0, 0xff, stopped) ||
         !write_code(next) || !verify_stage(&t, stopped, target, next) ||
         !wait_isolated(&t, DIVIDER_PAUSE_MS, &select_ms) ||
-        !verify_stage(&t, stopped, target, next) ||
-        write(LM51772_REG_MFR_SPECIFIC_D0, &running) != osOK ||
+        !verify_stage(&t, stopped, target, next)) return false;
+    trace_work.stage = 5;
+    if (!stage_write(LM51772_REG_MFR_SPECIFIC_D0, running) ||
         !verify_stage(&t, running, target, next)) return false;
 
+    trace_work.stage = 6;
     lm51772_on();
     if (!verify_stage(&t, running, target, next) || !wait_isolated(&t, 120, NULL) ||
-        !verify_stage(&t, running, target, next) || !write_code(final_code) ||
-        !wait_isolated(&t, 100, NULL) ||
-        !matches(LM51772_REG_STATUS_BYTE, 0xff, 0) ||
+        !verify_stage(&t, running, target, next)) return false;
+    trace_work.stage = 7;
+    if (!write_code(final_code) || !wait_isolated(&t, 100, NULL)) return false;
+    trace_work.stage = 8;
+    if (!matches(LM51772_REG_STATUS_BYTE, 0xff, 0) ||
         !verify_stage(&t, running, target, final_code)) return false;
+    trace_work.stage = 9;
     if (t.restore && t.generation == lm51772_output_generation()) {
         lm51772_output_set_guarded(true, t.generation);
         lm_drv.is_drv1_en = lm51772_output_get();
-        if (!lm_drv.is_drv1_en && t.generation == lm51772_output_generation()) return false;
+        if (!lm_drv.is_drv1_en && t.generation == lm51772_output_generation())
+            return failed_at(7, 0, 0, 0, 0);
     }
+    trace_work.stage = 10;
     last_stop_ms = stop_ms;
     last_select_ms = select_ms;
     ++completed_changes;
@@ -513,7 +566,10 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
     if (crossing) {
         changing_divider = true;
         osMutexRelease(lm_drv.mutex);
+        const uint32_t started = osKernelGetTickCount();
+        trace_work = (DividerTrace){.status_before = lm_drv.status_byte, .status_final = 256};
         bool success = change_divider(high, code);
+        trace_work.elapsed_ms = (osKernelGetTickCount() - started) * 1000U / osKernelGetTickFreq();
         if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) {
             lm51772_output_set(false);
             lm51772_off();
@@ -521,6 +577,7 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
             changing_divider = false;
             return osError;
         }
+        trace_last = trace_work;
         status = success ? osOK : osError;
     } else do {
         if (read(LM51772_REG_MFR_SPECIFIC_D8, &d8) != osOK) break;

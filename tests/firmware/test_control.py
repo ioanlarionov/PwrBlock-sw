@@ -15,7 +15,7 @@ def test_voltage_range(native, case):
 
 
 @pytest.mark.case_name("I2C and unexpected divider faults leave output disabled")
-@pytest.mark.parametrize("case", ["fail_reads", "fail_writes", "bad_readback", "unexpected_divider", "switch_i2c", "switch_fault", "cancel"])
+@pytest.mark.parametrize("case", ["fail_reads", "fail_writes", "bad_readback", "unexpected_divider", "switch_i2c", "switch_fault", "cancel", "divider_trace"])
 def test_range_faults(native, case):
     verify_case(native, case)
 

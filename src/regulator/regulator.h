@@ -94,6 +94,19 @@ bool regulator_drv_output_get(void);
  * @return osStatus_t osOk - set state done, osError - set state fail.
  */
 osStatus_t regulator_drv_vout_set(uint32_t voltage_mv);
+// Last completed divider attempt, independent of later idle setpoint writes.
+typedef struct {
+    uint8_t stage;  // 0 none, 1 initial, 2 park, 3 stop, 4 select, 5 enable,
+                    // 6 restart, 7 final, 8 status, 9 Q10, 10 complete
+    uint8_t fault;  // 1 read, 2 write, 3 mismatch, 4 interlock, 5 delay, 6 setup, 7 Q10
+    uint8_t reg, mask, expected, actual;
+    uint8_t status_before; // Cached prior to transition
+    uint16_t status_final; // 256 if not read
+    uint32_t elapsed_ms;
+} DividerTrace;
+
+DividerTrace regulator_drv_trace(void);
+
 uint32_t regulator_drv_divider(void);
 void regulator_drv_timing(uint32_t *count, uint32_t *stop, uint32_t *select);
 
