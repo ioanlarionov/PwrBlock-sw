@@ -9,7 +9,7 @@ def test_output_disable(native, case):
 
 
 @pytest.mark.case_name("Stopped DIV10/DIV20 selection at 4 V and 1–32 V limits")
-@pytest.mark.parametrize("case", ["threshold", "range_off", "range_on", "calibration", "limits", "same_range", "32_to_20", "low_start", "switch_on", "switch_off"])
+@pytest.mark.parametrize("case", ["threshold", "range_off", "range_on", "calibration", "limits", "same_range", "32_to_20", "low_start", "switch_on", "switch_off", "conv_en_only"])
 def test_voltage_range(native, case):
     verify_case(native, case)
 

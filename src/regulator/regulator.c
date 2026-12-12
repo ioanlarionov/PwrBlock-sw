@@ -500,7 +500,9 @@ static bool change_divider(bool high, uint16_t final_code)
     uint32_t stop_ms, select_ms;
     uint8_t stopped = running & ~LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk;
     uint8_t target = old_d8 ^ LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk;
-    lm51772_off();
+    // Stop only through D0.CONV_EN. Pulling PB13 low also forces
+    // EN/UVLO below its falling threshold and can latch INPUT (0x08).
+    // Setup, detach and failed transitions retain the GPIO fail-safe.
     trace_work.stage = 3;
     if (!stage_write(LM51772_REG_MFR_SPECIFIC_D0, stopped) ||
         !verify_stage(&t, stopped, old_d8, park) ||
@@ -522,7 +524,6 @@ static bool change_divider(bool high, uint16_t final_code)
         !verify_stage(&t, running, target, next)) return false;
 
     trace_work.stage = 6;
-    lm51772_on();
     if (!verify_stage(&t, running, target, next) || !wait_isolated(&t, 120, NULL) ||
         !verify_stage(&t, running, target, next)) return false;
     trace_work.stage = 7;

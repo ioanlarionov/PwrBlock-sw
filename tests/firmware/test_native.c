@@ -6,7 +6,7 @@
 #include "regulator/regulator_task.c"
 
 static uint8_t regs[256];
-static bool output, converter;
+static bool output, lm_en;
 static unsigned shunt_init_calls;
 static float dac_voltage;
 static unsigned reads, writes, fail_read, fail_write, corrupt_read;
@@ -60,16 +60,16 @@ osStatus_t preset_init(void) { return osOK; }
 osStatus_t preset_read(Preset_t *p, uint8_t n) { (void)n; p->cell=(PresetProperties_t){3300,500}; return osOK; }
 osStatus_t preset_write(Preset_t *p, uint8_t n) { (void)p; (void)n; return osOK; }
 void dac_write(float v) { dac_voltage=v; }
-void lm51772_shunt_fixed_20mohm_init(void) { assert(!converter); shunt_init_calls++; event(30); }
+void lm51772_shunt_fixed_20mohm_init(void) { assert(!lm_en); shunt_init_calls++; event(30); }
 void lm51772_on(void) {
     assert(regs[LM51772_REG_IVP_VOLTAGE]==126);
     assert((regs[LM51772_REG_MFR_SPECIFIC_D3]&0xC0)==0x80);
     uint8_t d8 = regs[LM51772_REG_MFR_SPECIFIC_D8];
     assert(d8 & LM51772_MFR_SPECIFIC_D8_EN_CDC);
     assert((d8 & LM51772_MFR_SPECIFIC_D8_CDC_GAIN_Msk) == LM51772_MFR_D8_CDC_GAIN_2000mv);
-    converter=true; event(21);
+    lm_en=true; event(21);
 }
-void lm51772_off(void) { converter=false; event(20); }
+void lm51772_off(void) { lm_en=false; event(20); }
 void lm51772_output_set(bool enabled) { output=enabled; if(enabled) gpio_on++; event(enabled ? 1 : 0); }
 static uint32_t output_epoch;
 void lm51772_output_cancel(void) { output_epoch++; lm51772_output_set(false); }
@@ -90,7 +90,9 @@ bool lm51772_write(void *b, uint8_t reg, uint8_t *val) {
     // At every divider change the actual modeled power stage must be stopped.
     if (reg==LM51772_REG_MFR_SPECIFIC_D8 && ((regs[reg]^*val)&0x80)) {
         assert(!(regs[LM51772_REG_MFR_SPECIFIC_D0]&1));
-        assert(!converter && !output);
+        assert(!output);
+        // Initial setup keeps EN low. Runtime selection must keep EN released.
+        assert(lm_en == changing_divider);
         if (changing_divider && (*val & 0x80))
             assert(regs[0x0C] == 165 && !regs[0x0D]);
     }
@@ -103,7 +105,7 @@ static void fresh(void) {
     memset(regs,0,sizeof(regs)); memset(states,0,sizeof(states));
     states[SYS_STATUS_SRC_PWR_IN] = states[SYS_STATUS_SRC_MONITOR] = SYS_STATUS_OK;
     action = inject_at = ticks = 0;
-    memset(&lm_drv,0,sizeof(lm_drv)); clear_trace(); output=converter=false;
+    memset(&lm_drv,0,sizeof(lm_drv)); clear_trace(); output=lm_en=false;
     regs[LM51772_REG_MFR_SPECIFIC_D8]=0x84;
     RegulatorCallbacks cb={.on_mode_change=regulator_on_mode_change_cb};
     assert(regulator_drv_init(&cb)==osOK);
@@ -125,7 +127,7 @@ static void test_off(void) {
     assert(regulator_drv_output_set(false)==osOK);
     assert(!output && !regulator_drv_output_get());
     assert(events[0]==0 && reads==0 && writes==0 && gpio_on==0);
-    assert(converter);
+    assert(lm_en);
 }
 static void test_fault_off(void) {
     assert(regulator_drv_output_set(true)==osOK);
@@ -144,13 +146,13 @@ static void test_fault_off(void) {
 static void test_range(bool enabled) {
     assert(regulator_drv_output_set(enabled)==osOK); clear_trace();
     unsigned unrelated=regs[0xD8]&0x7F;
-    expect_voltage(30000); assert(output==enabled && converter && gpio_on==0);
+    expect_voltage(30000); assert(output==enabled && lm_en && gpio_on==0);
     assert((regs[0xD8]&0x7F)==unrelated);
-    expect_voltage(5000); assert(output==enabled && converter && gpio_on==0);
+    expect_voltage(5000); assert(output==enabled && lm_en && gpio_on==0);
     assert((regs[0xD8]&0x7F)==unrelated);
 }
 static void assert_failed(void) {
-    assert(!output && !converter && !regulator_drv_output_get());
+    assert(!output && !lm_en && !regulator_drv_output_get());
     assert(regulator_drv_output_set(true)==osErrorResource);
     assert(regulator_drv_vout_get()==5000);
 }
@@ -176,7 +178,7 @@ static void test_fixed_current(bool enabled, bool calibrated) {
         assert(reads==0 && writes==0 && shunt_init_calls==initial_shunt_calls);
         assert(regs[0xD8]==d8 && (d8&0x80));
         assert(regs[0xDA]==126 && (regs[0xD3]&0xC0)==0x80);
-        assert(output==enabled && converter);
+        assert(output==enabled && lm_en);
         for(unsigned i=0;i<event_count;i++) assert(events[i]==10);
     }
 }
@@ -184,7 +186,7 @@ static void test_fixed_shunt_startup(void) {
     regulator_drv_reset(); clear_trace();
     unsigned previous=shunt_init_calls;
     assert(regulator_drv_setup(5000,200)==osOK);
-    assert(shunt_init_calls==previous+1 && !output && converter);
+    assert(shunt_init_calls==previous+1 && !output && lm_en);
     unsigned init=256, on=256;
     for(unsigned i=0;i<event_count;i++) {
         if(events[i]==30) init=i;
@@ -207,7 +209,7 @@ int main(int argc, char **argv) {
     }
     else if (!strcmp(c,"reset")) {
         assert(regulator_drv_output_set(true)==osOK); clear_trace();
-        assert(regulator_drv_reset()==osOK); assert(events[0]==0 && !output && !converter);
+        assert(regulator_drv_reset()==osOK); assert(events[0]==0 && !output && !lm_en);
     }
     else if (!strcmp(c,"poll_error")) {
         regulator_drv_output_set(true); fail_read=1;
@@ -224,7 +226,8 @@ int main(int argc, char **argv) {
             unsigned start = ticks;
             clear_trace();
             assert(regulator_drv_vout_set(setpoints[i])==osOK);
-            assert(output==on && converter && gpio_on==(unsigned)(on && crossing));
+            assert(output==on && lm_en && gpio_on==(unsigned)(on && crossing));
+            for(unsigned j=0;j<event_count;j++) assert(events[j]!=20 && events[j]!=21);
             assert(ticks-start==(crossing ? 330U : 0U));
             assert(regulator_drv_divider()==(setpoints[i]>4000 ? 20 : 10));
             assert(voltage_code()==setpoints[i]/regulator_drv_divider());
@@ -239,7 +242,7 @@ int main(int argc, char **argv) {
                 inject_at = at; action = fault;
                 osStatus_t status=regulator_drv_vout_set(4000);
                 assert(!gpio_on && !output);
-                if(fault==1) assert(status==osOK && converter);
+                if(fault==1) assert(status==osOK && lm_en);
                 else { assert(status!=osOK); assert_failed(); }
             }
         }
@@ -256,25 +259,51 @@ int main(int argc, char **argv) {
                 regulator_drv_output_set(true); clear_trace();
                 if(i<=nr) fail_read=i; else fail_write=i-nr;
                 assert(regulator_drv_vout_set(next)!=osOK);
-                assert(!gpio_on && !output && !converter && !lm_drv.is_init);
+                assert(!gpio_on && !output && !lm_en && !lm_drv.is_init);
             }
         }
     }
     else if (!strcmp(c,"low_start")) {
         assert(regulator_drv_setup(1000,500)==osOK);
-        assert(!output && converter && voltage_code()==100 && regulator_drv_divider()==10);
+        assert(!output && lm_en && voltage_code()==100 && regulator_drv_divider()==10);
         lm_drv.calib_const.val.v_slope=1.0068f; lm_drv.calib_const.val.v_offset=-64;
         assert(regulator_drv_vout_set(4000)==osOK);
         assert(voltage_code()==396 && regulator_drv_divider()==10);
         assert(regulator_drv_vout_set(4020)==osOK);
         assert(voltage_code()==199 && regulator_drv_divider()==20);
     }
+    else if (!strcmp(c,"conv_en_only")) {
+        const unsigned targets[] = {4020,4000,4020};
+        regs[0xD0] |= 0x22;
+        for (unsigned i=0; i<3; i++) {
+            clear_trace();
+            uint8_t d0 = regs[0xD0];
+            assert(lm_en && (d0 & 1) && !output);
+            assert(regulator_drv_vout_set(targets[i])==osOK);
+            assert(lm_en && regs[0xD0] == d0 && !gpio_on && !output);
+            unsigned n = 0;
+            const unsigned order[] = {400+0xD0,400+0xD8,400+0xD0};
+            for (unsigned j=0; j<event_count; j++) {
+                assert(events[j]!=20 && events[j]!=21);
+                if (events[j]==400+0xD0 || events[j]==400+0xD8) {
+                    assert(n<3 && events[j]==order[n]);
+                    n++;
+                }
+            }
+            assert(n==(i ? 3U : 0U));
+            if (i) {
+                DividerTrace t = regulator_drv_trace();
+                assert(t.stage==10 && !t.fault && t.status_before==0 && t.status_final==0);
+                assert(t.elapsed_ms==330 && last_stop_ms==5 && last_select_ms==5);
+            }
+        }
+    }
     else if (!strcmp(c,"divider_trace")) {
         assert(regulator_drv_vout_set(4020)==osOK);
         assert(regulator_drv_output_set(true)==osOK);
         regs[LM51772_REG_STATUS_BYTE] = 8;
         assert(regulator_drv_vout_set(4000)!=osOK);
-        assert(!output && !converter);
+        assert(!output && !lm_en);
         assert(regulator_drv_vout_set(5000)==osOK);
         DividerTrace t = regulator_drv_trace();
         assert(t.stage == 8 && t.fault == 3 && t.reg == 0x78 && t.mask == 255);
@@ -345,7 +374,7 @@ int main(int argc, char **argv) {
         regulator_drv_output_set(true); clear_trace();
         assert(regulator_drv_vout_set(32000)==osOK); clear_trace();
         assert(regulator_drv_vout_set(20000)==osOK);
-        assert(output && converter && regulator_drv_output_get());
+        assert(output && lm_en && regulator_drv_output_get());
         assert(voltage_code()==1000 && (regs[0xD8]&0x80));
         for(unsigned i=0;i<event_count;i++) {
             assert(events[i]!=400+0xD0 && events[i]!=400+0xD8);
@@ -372,7 +401,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(c,"ivp_d3_bad_readback")) corrupt_read=3;
         else corrupt_read=1;
         assert(regulator_drv_setup(5000,300)!=osOK);
-        assert(!output && !converter && !lm_drv.is_init && !lm_drv.voltage_config_valid);
+        assert(!output && !lm_en && !lm_drv.is_init && !lm_drv.voltage_config_valid);
         assert(!regulator_drv_output_get());
         assert(regulator_drv_output_set(true)!=osOK && !output);
     }
