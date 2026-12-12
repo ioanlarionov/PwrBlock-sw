@@ -64,6 +64,17 @@ bool lm51772_alert_active(void)
            GPIO_PIN_RESET;
 }
 
+// Invalidate queued starts and any pending range restoration immediately.
+// A user OFF must never acknowledge an existing protection latch.
+void lm51772_output_cancel(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    ++output_generation;
+    HAL_GPIO_WritePin(OUT_EN_MCU_GPIO_Port, OUT_EN_MCU_Pin, GPIO_PIN_RESET);
+    __set_PRIMASK(primask);
+}
+
 void lm51772_output_trip(void)
 {
     uint32_t primask = __get_PRIMASK();

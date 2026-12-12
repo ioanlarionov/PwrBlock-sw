@@ -17,6 +17,7 @@
 #include "regulator.h"
 
 #include <math.h>
+#include "sys_status/sys_status.h"
 
 #include "middleware/i2c_mgr/i2c_mgr.h"
 
@@ -128,7 +129,10 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
     osStatus_t status = osError;
 
     do {
+        lm51772_output_set(false);
         lm51772_off();
+        lm_drv.is_init = false;
+        lm_drv.voltage_config_valid = false;
         // R125 is a jumper on board 1126002: keep Q9 selected at all times.
         lm51772_shunt_fixed_20mohm_init();
 
@@ -348,13 +352,150 @@ bool regulator_drv_output_get(void)
     return val;
 }
 
+#define DIVIDER_THRESHOLD_MV 4000U
+#define DIVIDER_PARK_MV      3300U
+#define DIVIDER_PAUSE_MS     5U
+
+extern volatile uint32_t diagnostic_pd_contracts, diagnostic_pd_losses;
+
+typedef struct {
+    uint32_t contracts, losses, generation;
+    bool restore;
+} DividerTransition;
+
+static volatile bool changing_divider;
+static volatile uint32_t completed_changes, last_stop_ms, last_select_ms;
+
+uint32_t regulator_drv_divider(void)
+{
+    if (changing_divider || !lm_drv.is_init || !lm_drv.voltage_config_valid) return 0;
+    return lm_drv.is_hiv_mode ? 20 : 10;
+}
+
+void regulator_drv_timing(uint32_t *count, uint32_t *stop, uint32_t *select)
+{
+    *count = completed_changes;
+    *stop = last_stop_ms;
+    *select = last_select_ms;
+}
+
+static bool isolated(const DividerTransition *t)
+{
+    return !lm51772_output_get() && !lm51772_alert_active() &&
+           sys_status_get(SYS_STATUS_SRC_PWR_IN) == SYS_STATUS_OK &&
+           sys_status_get(SYS_STATUS_SRC_MONITOR) == SYS_STATUS_OK &&
+           t->contracts && t->contracts == diagnostic_pd_contracts &&
+           t->losses == diagnostic_pd_losses;
+}
+
+// Only the regulator task writes LM settings. Leave the mutex available for
+// telemetry throughout each pause. OFF invalidates the saved ON generation.
+static bool wait_isolated(const DividerTransition *t, uint32_t ms, uint32_t *elapsed)
+{
+    const uint32_t start = osKernelGetTickCount();
+    const uint32_t freq = osKernelGetTickFreq();
+    const uint32_t step = (freq * DIVIDER_PAUSE_MS + 999U) / 1000U;
+    do {
+        if (!isolated(t) || osDelay(step) != osOK) return false;
+    } while (osKernelGetTickCount() - start < (freq * ms + 999U) / 1000U);
+    if (elapsed) *elapsed = (osKernelGetTickCount() - start) * 1000U / freq;
+    return isolated(t);
+}
+
+static bool matches(uint8_t reg, uint8_t mask, uint8_t expected)
+{
+    uint8_t value;
+    return read(reg, &value) == osOK && (value & mask) == expected;
+}
+
+static bool code_matches(uint16_t code)
+{
+    return matches(LM51772_REG_VOUT_TARGET1_MSB, 0x0f, code >> 8) &&
+           matches(LM51772_REG_VOUT_TARGET1_LSB, 0xff, code & 0xff);
+}
+
+static bool write_code(uint16_t code)
+{
+    uint8_t msb = code >> 8, lsb = code & 0xff;
+    return write(LM51772_REG_VOUT_TARGET1_MSB, &msb) == osOK &&
+           write(LM51772_REG_VOUT_TARGET1_LSB, &lsb) == osOK && code_matches(code);
+}
+
+static bool verify_stage(const DividerTransition *t, uint8_t d0, uint8_t d8, uint16_t code)
+{
+    return matches(LM51772_REG_MFR_SPECIFIC_D0, 0xff, d0) &&
+           matches(LM51772_REG_MFR_SPECIFIC_D8, 0xff, d8) && code_matches(code) &&
+           matches(LM51772_REG_MFR_SPECIFIC_D3, 0xc0, 0x80) &&
+           matches(LM51772_REG_IVP_VOLTAGE, 0xff, REGULATOR_INPUT_IVP_CODE) &&
+           matches(LM51772_REG_MFR_SPECIFIC_D9, 0x20, 0x20) && isolated(t);
+}
+
+// Validate the real old pair before parking. Do not apply a user calibration
+// to the intermediate 3.3 V. No wait for discharge of the terminal capacitor.
+static bool change_divider(bool high, uint16_t final_code)
+{
+    const DividerTransition t = {
+        .generation = lm51772_output_generation(),
+        .contracts = diagnostic_pd_contracts, .losses = diagnostic_pd_losses,
+        .restore = lm_drv.is_drv1_en && lm51772_output_get()
+    };
+    lm51772_output_set(false);
+    lm_drv.is_drv1_en = false;
+    uint8_t running, old_d8;
+    const unsigned old_step = high ? 10 : 20;
+    const uint16_t park = DIVIDER_PARK_MV / old_step;
+    const uint16_t next = DIVIDER_PARK_MV / (high ? 20 : 10);
+    if (!lm_drv.voltage_config_valid || !lm_drv.is_ext_curr_lim_en ||
+        read(LM51772_REG_MFR_SPECIFIC_D0, &running) != osOK || !(running & 1) ||
+        read(LM51772_REG_MFR_SPECIFIC_D8, &old_d8) != osOK ||
+        (old_d8 & 0xf0) != (high ? 0x70 : 0xf0) ||
+        !verify_stage(&t, running, old_d8, lm_drv.v_calib_mv / old_step) ||
+        !write_code(park) || !wait_isolated(&t, 100, NULL) ||
+        !verify_stage(&t, running, old_d8, park)) return false;
+
+    uint32_t stop_ms, select_ms;
+    uint8_t stopped = running & ~LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk;
+    uint8_t target = old_d8 ^ LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk;
+    lm51772_off();
+    if (write(LM51772_REG_MFR_SPECIFIC_D0, &stopped) != osOK ||
+        !verify_stage(&t, stopped, old_d8, park) ||
+        !wait_isolated(&t, DIVIDER_PAUSE_MS, &stop_ms) ||
+        !verify_stage(&t, stopped, old_d8, park)) return false;
+
+    // Avoid even a stopped DIV20/code 330 pair. Rewrite both bytes after D8.
+    if (high && (!write_code(next) || !verify_stage(&t, stopped, old_d8, next)))
+        return false;
+    if (write(LM51772_REG_MFR_SPECIFIC_D8, &target) != osOK ||
+        !matches(LM51772_REG_MFR_SPECIFIC_D8, 0xff, target) ||
+        !matches(LM51772_REG_MFR_SPECIFIC_D0, 0xff, stopped) ||
+        !write_code(next) || !verify_stage(&t, stopped, target, next) ||
+        !wait_isolated(&t, DIVIDER_PAUSE_MS, &select_ms) ||
+        !verify_stage(&t, stopped, target, next) ||
+        write(LM51772_REG_MFR_SPECIFIC_D0, &running) != osOK ||
+        !verify_stage(&t, running, target, next)) return false;
+
+    lm51772_on();
+    if (!verify_stage(&t, running, target, next) || !wait_isolated(&t, 120, NULL) ||
+        !verify_stage(&t, running, target, next) || !write_code(final_code) ||
+        !wait_isolated(&t, 100, NULL) ||
+        !matches(LM51772_REG_STATUS_BYTE, 0xff, 0) ||
+        !verify_stage(&t, running, target, final_code)) return false;
+    if (t.restore && t.generation == lm51772_output_generation()) {
+        lm51772_output_set_guarded(true, t.generation);
+        lm_drv.is_drv1_en = lm51772_output_get();
+        if (!lm_drv.is_drv1_en && t.generation == lm51772_output_generation()) return false;
+    }
+    last_stop_ms = stop_ms;
+    last_select_ms = select_ms;
+    ++completed_changes;
+    return true;
+}
+
 osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
 {
-    // Recovery build: keep DIV20 throughout operation. Live range changes
-    // are withdrawn after a reported 32 -> 20 V no-load reset on rev.1.
-    voltage_mv = constrain(voltage_mv, LM51772_HI_V_MIN_VOLTAGE_MV,
+    voltage_mv = constrain(voltage_mv, LM51772_LO_V_MIN_VOLTAGE_MV,
                            PWRBLOCK_MAX_VOLTAGE_MV);
-    const bool high = true;
+    const bool high = voltage_mv > DIVIDER_THRESHOLD_MV;
     const uint32_t v_min = high ? LM51772_HI_V_MIN_VOLTAGE_MV :
                                  LM51772_LO_V_MIN_VOLTAGE_MV;
     const uint32_t v_max = high ? LM51772_HI_V_MAX_VOLTAGE_MV :
@@ -366,11 +507,22 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
                              lm_drv.calib_const.val.v_offset;
     const uint32_t calibrated_mv = constrain_f(calibrated, v_min, v_max);
     const uint16_t code = (uint16_t)(calibrated_mv / step);
-    uint8_t msb = (code >> 8) & 0x0F;
-    uint8_t lsb = code & 0xFF;
     uint8_t d8 = 0, d0 = 0, check = 0;
     osStatus_t status = osError;
-    do {
+    bool crossing = lm_drv.is_init && high != lm_drv.is_hiv_mode;
+    if (crossing) {
+        changing_divider = true;
+        osMutexRelease(lm_drv.mutex);
+        bool success = change_divider(high, code);
+        if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) {
+            lm51772_output_set(false);
+            lm51772_off();
+            lm_drv.is_init = false;
+            changing_divider = false;
+            return osError;
+        }
+        status = success ? osOK : osError;
+    } else do {
         if (read(LM51772_REG_MFR_SPECIFIC_D8, &d8) != osOK) break;
         const bool range_change = !lm_drv.voltage_config_valid ||
             (!!(d8 & LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk) != high);
@@ -392,24 +544,16 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
                 check != d8) break;
         }
         // TI section 7.3.8.2: rewrite VOUT_A after changing SEL_DIV20.
-        if (write(LM51772_REG_VOUT_TARGET1_MSB, &msb) != osOK ||
-            write(LM51772_REG_VOUT_TARGET1_LSB, &lsb) != osOK ||
-            read(LM51772_REG_VOUT_TARGET1_MSB, &check) != osOK ||
-            (check & 0x0F) != msb ||
-            read(LM51772_REG_VOUT_TARGET1_LSB, &check) != osOK ||
-            check != lsb) break;
-        if (range_change && (d0 & LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk)) {
-            if (write(LM51772_REG_MFR_SPECIFIC_D0, &d0) != osOK ||
-                read(LM51772_REG_MFR_SPECIFIC_D0, &check) != osOK ||
-                !(check & LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk)) break;
-        }
+        if (!write_code(code)) break;
+        // Setup enables conversion only after configuring ISET, slew and CDC.
+        status = osOK;
+    } while (0);
+    if (status == osOK) {
         lm_drv.is_hiv_mode = high;
         lm_drv.v_calib_mv = calibrated_mv;
         lm_drv.v_target_mv = voltage_mv;
         lm_drv.voltage_config_valid = true;
-        status = osOK;
-    } while (0);
-    if (status != osOK) {
+    } else {
         // Unknown divider/code after I2C failure: use GPIO to disconnect and
         // stop conversion. A new regulator setup is needed to recover.
         lm51772_output_set(false);
@@ -418,6 +562,7 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
         lm_drv.is_init = false;
         lm_drv.voltage_config_valid = false;
     }
+    changing_divider = false;
     osMutexRelease(lm_drv.mutex);
     return status;
 }
@@ -501,7 +646,7 @@ uint32_t regulator_drv_v_max_get(void)
 
 uint32_t regulator_drv_v_min_get(void)
 {
-    return LM51772_HI_V_MIN_VOLTAGE_MV;
+    return LM51772_LO_V_MIN_VOLTAGE_MV;
 }
 
 uint32_t regulator_drv_i_max_get(void)

@@ -117,12 +117,14 @@ void regulator_app_task(void* argument)
 
 void regulator_init(void)
 {
+    lm51772_output_cancel();
     RegulatorQueueMessage msg = {.cmd = REGULATOR_CMD_INIT, .value.u = 0};
     osMessageQueuePut(regulator_q, &msg, 0U, 0U);
 }
 
 void regulator_deinit(void)
 {
+    lm51772_output_cancel();
     RegulatorQueueMessage msg = {.cmd = REGULATOR_CMD_DEINIT, .value.u = 0};
     osMessageQueuePut(regulator_q, &msg, 0U, 0U);
 }
@@ -202,6 +204,7 @@ void regulator_output_set(bool val)
 
 void regulator_output_set_generation(bool val, uint32_t generation)
 {
+    if (!val) lm51772_output_cancel();
     RegulatorQueueMessage msg = {
         .cmd = REGULATOR_CMD_SET_OUT_EN, .value.u = val,
         .output_generation = generation

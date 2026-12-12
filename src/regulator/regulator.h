@@ -94,6 +94,8 @@ bool regulator_drv_output_get(void);
  * @return osStatus_t osOk - set state done, osError - set state fail.
  */
 osStatus_t regulator_drv_vout_set(uint32_t voltage_mv);
+uint32_t regulator_drv_divider(void);
+void regulator_drv_timing(uint32_t *count, uint32_t *stop, uint32_t *select);
 
 /**
  * @brief Get value of Vout.

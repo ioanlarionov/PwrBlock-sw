@@ -1,4 +1,5 @@
 #include "scpi_def.h"
+#include "regulator/regulator.h"
 #include "indication/indication.h"
 #include "control/control.h"
 #include "control/protection_control.h"
@@ -18,6 +19,22 @@ extern size_t  buffer_in_len;
 extern uint32_t diagnostic_reset_flags;
 extern volatile uint32_t diagnostic_pd_contracts;
 extern volatile uint32_t diagnostic_pd_losses;
+
+static scpi_result_t SCPI_DividerQ(scpi_t* context)
+{
+    SCPI_ResultUInt32(context, regulator_drv_divider());
+    return SCPI_RES_OK;
+}
+
+static scpi_result_t SCPI_DividerTimingQ(scpi_t* context)
+{
+    uint32_t count, stop, select;
+    regulator_drv_timing(&count, &stop, &select);
+    SCPI_ResultUInt32(context, count);
+    SCPI_ResultUInt32(context, stop);
+    SCPI_ResultUInt32(context, select);
+    return SCPI_RES_OK;
+}
 
 static scpi_result_t SCPI_PdEventsQ(scpi_t* context)
 {
@@ -68,6 +85,8 @@ static scpi_result_t SCPI_ButtonLedAuto(scpi_t* context)
 }
 
 const scpi_command_t scpi_commands[] = {
+    {.pattern = "DIAGnostic:DIVider:TIMing?", .callback = SCPI_DividerTimingQ},
+    {.pattern = "DIAGnostic:DIVider?", .callback = SCPI_DividerQ},
     {.pattern = "DIAGnostic:PD:EVENts?", .callback = SCPI_PdEventsQ},
     {.pattern = "DIAGnostic:UPTime?", .callback = SCPI_UptimeQ},
     {.pattern = "DIAGnostic:RESet:CAUSe?", .callback = SCPI_ResetCauseQ},

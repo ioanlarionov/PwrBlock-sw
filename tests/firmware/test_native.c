@@ -10,18 +10,34 @@ static bool output, converter;
 static unsigned shunt_init_calls;
 static float dac_voltage;
 static unsigned reads, writes, fail_read, fail_write, corrupt_read;
-static unsigned event_count, events[256], gpio_on;
+static unsigned event_count, events[1024], gpio_on;
 static SysStatus states[SYS_STATUS_SRC_NUM];
 static RegulatorQueueMessage queued;
 static bool have_message;
 I2CBusHandle i2c_bus1;
 
-static void event(unsigned code) { assert(event_count < 256); events[event_count++] = code; }
+static void event(unsigned code) { assert(event_count < 1024); events[event_count++] = code; }
 osMutexId_t osMutexNew(const osMutexAttr_t *a) { (void)a; return (void *)1; }
 osStatus_t osMutexAcquire(osMutexId_t m, uint32_t t) { (void)m; (void)t; event(10); return osOK; }
 osStatus_t osMutexRelease(osMutexId_t m) { (void)m; return osOK; }
 osStatus_t osSemaphoreAcquire(osSemaphoreId_t s, uint32_t t) { (void)s; (void)t; return osOK; }
-osStatus_t osDelay(uint32_t t) { (void)t; return osOK; }
+volatile uint32_t diagnostic_pd_contracts = 1, diagnostic_pd_losses;
+static unsigned ticks, inject_at, action;
+uint32_t osKernelGetTickFreq(void) { return 1000; }
+uint32_t osKernelGetTickCount(void) { return ticks; }
+bool lm51772_alert_active(void) { return false; }
+osStatus_t osDelay(uint32_t t) {
+    ticks += t;
+    if (changing_divider) assert(!output);
+    if (ticks == inject_at) {
+        if (action == 1) regulator_output_set(false);
+        if (action == 2) diagnostic_pd_losses++;
+        if (action == 3) states[SYS_STATUS_SRC_MONITOR] = SYS_STATUS_FAULT;
+        if (action == 4) regs[LM51772_REG_STATUS_BYTE] = 0x40;
+        if (action == 5) regs[0xDA] = 0;
+    }
+    return osOK;
+}
 osMessageQueueId_t osMessageQueueNew(uint32_t n, uint32_t s, const osMessageQueueAttr_t *a) {
     (void)n; (void)s; (void)a; return (void *)2;
 }
@@ -56,6 +72,7 @@ void lm51772_on(void) {
 void lm51772_off(void) { converter=false; event(20); }
 void lm51772_output_set(bool enabled) { output=enabled; if(enabled) gpio_on++; event(enabled ? 1 : 0); }
 static uint32_t output_epoch;
+void lm51772_output_cancel(void) { output_epoch++; lm51772_output_set(false); }
 bool lm51772_output_get(void) { return output; }
 uint32_t lm51772_output_generation(void) { return output_epoch; }
 void lm51772_output_set_guarded(bool enabled,uint32_t epoch) {
@@ -73,6 +90,9 @@ bool lm51772_write(void *b, uint8_t reg, uint8_t *val) {
     // At every divider change the actual modeled power stage must be stopped.
     if (reg==LM51772_REG_MFR_SPECIFIC_D8 && ((regs[reg]^*val)&0x80)) {
         assert(!(regs[LM51772_REG_MFR_SPECIFIC_D0]&1));
+        assert(!converter && !output);
+        if (changing_divider && (*val & 0x80))
+            assert(regs[0x0C] == 165 && !regs[0x0D]);
     }
     // Simulate an ambiguous failed write: hardware accepted it, caller saw failure.
     regs[reg]=*val;
@@ -81,6 +101,8 @@ bool lm51772_write(void *b, uint8_t reg, uint8_t *val) {
 static void clear_trace(void) { reads=writes=event_count=gpio_on=0; fail_read=fail_write=corrupt_read=0; }
 static void fresh(void) {
     memset(regs,0,sizeof(regs)); memset(states,0,sizeof(states));
+    states[SYS_STATUS_SRC_PWR_IN] = states[SYS_STATUS_SRC_MONITOR] = SYS_STATUS_OK;
+    action = inject_at = ticks = 0;
     memset(&lm_drv,0,sizeof(lm_drv)); clear_trace(); output=converter=false;
     regs[LM51772_REG_MFR_SPECIFIC_D8]=0x84;
     RegulatorCallbacks cb={.on_mode_change=regulator_on_mode_change_cb};
@@ -91,8 +113,9 @@ static void fresh(void) {
 static unsigned voltage_code(void) { return ((regs[0x0D]&15)<<8)|regs[0x0C]; }
 static void expect_voltage(unsigned mv) {
     assert(regulator_drv_vout_set(mv)==osOK);
-    assert(regs[0xD8]&0x80);
-    assert(voltage_code()==mv/20);
+    assert(!!(regs[0xD8]&0x80) == (mv > 4000));
+    assert(regulator_drv_divider() == (mv > 4000 ? 20 : 10));
+    assert(voltage_code()==mv/(mv > 4000 ? 20 : 10));
     assert(regulator_drv_vout_get()==mv);
     assert(gpio_on==0);
     clear_trace();
@@ -192,6 +215,60 @@ int main(int argc, char **argv) {
         regulator_fsm_err(); assert(!output && states[SYS_STATUS_SRC_REGULATOR]==SYS_STATUS_FAULT);
         assert(fsm_state==REGULATOR_STATE_CHECK_QUEUE);
     }
+    else if (!strcmp(c,"switch_on") || !strcmp(c,"switch_off")) {
+        bool on = !strcmp(c,"switch_on");
+        assert(regulator_drv_output_set(on)==osOK);
+        const unsigned setpoints[] = {4000, 1000, 4020, 32000, 1000, 4000, 4001};
+        for(unsigned i=0;i<sizeof(setpoints)/sizeof(*setpoints);i++) {
+            bool crossing = (setpoints[i]>4000) != lm_drv.is_hiv_mode;
+            unsigned start = ticks;
+            clear_trace();
+            assert(regulator_drv_vout_set(setpoints[i])==osOK);
+            assert(output==on && converter && gpio_on==(unsigned)(on && crossing));
+            assert(ticks-start==(crossing ? 330U : 0U));
+            assert(regulator_drv_divider()==(setpoints[i]>4000 ? 20 : 10));
+            assert(voltage_code()==setpoints[i]/regulator_drv_divider());
+            assert(last_stop_ms==5 && last_select_ms==5);
+        }
+    }
+    else if (!strcmp(c,"cancel") || !strcmp(c,"switch_fault")) {
+        for (unsigned at=5; at<=330; at+=5) {
+            for (unsigned fault=1;fault<=5;fault++) {
+                if ((fault==1) != !strcmp(c,"cancel")) continue;
+                fresh(); regulator_drv_output_set(true); clear_trace();
+                inject_at = at; action = fault;
+                osStatus_t status=regulator_drv_vout_set(4000);
+                assert(!gpio_on && !output);
+                if(fault==1) assert(status==osOK && converter);
+                else { assert(status!=osOK); assert_failed(); }
+            }
+        }
+    }
+    else if (!strcmp(c,"switch_i2c")) {
+        for (unsigned dir=0;dir<2;dir++) {
+            unsigned next=dir?5000:4000;
+            fresh(); if(dir) expect_voltage(4000);
+            regulator_drv_output_set(true); clear_trace();
+            assert(regulator_drv_vout_set(next)==osOK);
+            unsigned nr=reads, nw=writes;
+            for(unsigned i=1;i<=nr+nw;i++) {
+                fresh(); if(dir) expect_voltage(4000);
+                regulator_drv_output_set(true); clear_trace();
+                if(i<=nr) fail_read=i; else fail_write=i-nr;
+                assert(regulator_drv_vout_set(next)!=osOK);
+                assert(!gpio_on && !output && !converter && !lm_drv.is_init);
+            }
+        }
+    }
+    else if (!strcmp(c,"low_start")) {
+        assert(regulator_drv_setup(1000,500)==osOK);
+        assert(!output && converter && voltage_code()==100 && regulator_drv_divider()==10);
+        lm_drv.calib_const.val.v_slope=1.0068f; lm_drv.calib_const.val.v_offset=-64;
+        assert(regulator_drv_vout_set(4000)==osOK);
+        assert(voltage_code()==396 && regulator_drv_divider()==10);
+        assert(regulator_drv_vout_set(4020)==osOK);
+        assert(voltage_code()==199 && regulator_drv_divider()==20);
+    }
     else if (!strcmp(c,"threshold")) {
         expect_voltage(23490); expect_voltage(23500); expect_voltage(23520);
         assert(regulator_drv_vout_set(23501)==osOK); assert(regs[0xD8]&0x80);
@@ -209,10 +286,10 @@ int main(int argc, char **argv) {
         }
     }
     else if (!strcmp(c,"limits")) {
-        expect_voltage(3300); assert(regulator_drv_v_min_get()==3300 && regulator_drv_v_max_get()==32000);
-        expect_voltage(32000); assert(regulator_drv_v_min_get()==3300 && regulator_drv_v_max_get()==32000);
+        expect_voltage(3300); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==32000);
+        expect_voltage(32000); assert(regulator_drv_v_min_get()==1000 && regulator_drv_v_max_get()==32000);
         assert(regulator_drv_vout_set(1000)==osOK);
-        assert(regulator_drv_vout_get()==3300 && voltage_code()==165);
+        assert(regulator_drv_vout_get()==1000 && voltage_code()==100);
         const unsigned excessive[] = {32001, 48000, UINT32_MAX};
         for (unsigned i=0;i<sizeof(excessive)/sizeof(excessive[0]);i++) {
             // Clamp at board limit, regardless of the previous divider.
