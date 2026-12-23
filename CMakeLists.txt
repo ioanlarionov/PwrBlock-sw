@@ -23,6 +23,10 @@ add_subdirectory(lib)
 
 # Main app
 add_executable(power_block)
+option(Q10_COMMISSIONING "Cold Q10 start with monitored terminal discharge (1126002)" ON)
+if(Q10_COMMISSIONING)
+    target_compile_definitions(power_block PRIVATE Q10_COMMISSIONING)
+endif()
 option(DIV_TRACE_ISOLATED "Inhibit Q10 for the attended divider trace" OFF)
 if(DIV_TRACE_ISOLATED)
     target_compile_definitions(power_block PRIVATE DIV_TRACE_ISOLATED)

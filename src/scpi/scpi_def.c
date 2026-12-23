@@ -99,7 +99,22 @@ static scpi_result_t SCPI_ButtonLedAuto(scpi_t* context)
     return SCPI_RES_OK;
 }
 
+#ifdef Q10_COMMISSIONING
+static scpi_result_t SCPI_StartQ(scpi_t *ctx)
+{
+    StartTrace t = regulator_start_trace();
+    SCPI_ResultUInt32(ctx, t.phase);
+    SCPI_ResultInt32(ctx, t.terminal_mv);
+    SCPI_ResultUInt32(ctx, t.command_mv);
+    SCPI_ResultUInt32(ctx, t.lm_status);
+    return SCPI_RES_OK;
+}
+#endif
+
 const scpi_command_t scpi_commands[] = {
+#ifdef Q10_COMMISSIONING
+    {.pattern = "DIAGnostic:STARt?", .callback = SCPI_StartQ},
+#endif
     {.pattern = "DIAGnostic:DIVider:TRACe?", .callback = SCPI_DividerTraceQ},
     {.pattern = "DIAGnostic:DIVider:TIMing?", .callback = SCPI_DividerTimingQ},
     {.pattern = "DIAGnostic:DIVider?", .callback = SCPI_DividerQ},

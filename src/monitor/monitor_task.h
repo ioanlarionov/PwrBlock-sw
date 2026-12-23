@@ -28,6 +28,10 @@ void monitor_app_task(void* argument);
  */
 uint32_t monitor_vsbus_get(void);
 
+// Direct signed VBUS read, with monitor configuration and faults checked.
+// The caller must allow for the INA229 averaging window after a change.
+bool monitor_start_vbus(int32_t *mv);
+
 /**
  * @brief Safe getter of current flowing via shunt (output).
  *

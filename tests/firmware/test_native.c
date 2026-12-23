@@ -4,19 +4,22 @@
 #include <string.h>
 #include "regulator/regulator.c"
 #include "regulator/regulator_task.c"
+#ifdef Q10_COMMISSIONING
+#include "button/button_action.h"
+#endif
 
 static uint8_t regs[256];
 static bool output, lm_en;
 static unsigned shunt_init_calls;
 static float dac_voltage;
 static unsigned reads, writes, fail_read, fail_write, corrupt_read;
-static unsigned event_count, events[1024], gpio_on;
+static unsigned event_count, events[2048], gpio_on;
 static SysStatus states[SYS_STATUS_SRC_NUM];
 static RegulatorQueueMessage queued;
 static bool have_message;
 I2CBusHandle i2c_bus1;
 
-static void event(unsigned code) { assert(event_count < 1024); events[event_count++] = code; }
+static void event(unsigned code) { assert(event_count < sizeof(events)/sizeof(*events)); events[event_count++] = code; }
 osMutexId_t osMutexNew(const osMutexAttr_t *a) { (void)a; return (void *)1; }
 osStatus_t osMutexAcquire(osMutexId_t m, uint32_t t) { (void)m; (void)t; event(10); return osOK; }
 osStatus_t osMutexRelease(osMutexId_t m) { (void)m; return osOK; }
@@ -33,7 +36,11 @@ osStatus_t osDelay(uint32_t t) {
         if (action == 1) regulator_output_set(false);
         if (action == 2) diagnostic_pd_losses++;
         if (action == 3) states[SYS_STATUS_SRC_MONITOR] = SYS_STATUS_FAULT;
-        if (action == 4) regs[LM51772_REG_STATUS_BYTE] = 0x40;
+        if (action == 4) regs[LM51772_REG_STATUS_BYTE] = 0x08;
+        if (action == 6) regs[LM51772_REG_STATUS_BYTE] = 0;
+#ifdef Q10_COMMISSIONING
+        if (action == 7) button_short_press();
+#endif
         if (action == 5) regs[0xDA] = 0;
     }
     return osOK;
@@ -76,6 +83,12 @@ void lm51772_output_cancel(void) { output_epoch++; lm51772_output_set(false); }
 bool lm51772_output_get(void) { return output; }
 uint32_t lm51772_output_generation(void) { return output_epoch; }
 void lm51772_output_set_guarded(bool enabled,uint32_t epoch) {
+#ifdef Q10_COMMISSIONING
+    if (enabled && epoch == output_epoch) {
+        assert(!(regs[0xd0] & 1) && ticks >= 2710);
+        assert(((regs[0x0d]&15)*256U+regs[0x0c]) * (regs[0xd8]&128 ? 20U : 10U) <= 3300);
+    }
+#endif
     lm51772_output_set(enabled && epoch==output_epoch);
 }
 bool lm51772_read(void *b, uint8_t reg, uint8_t *val) {
@@ -97,6 +110,12 @@ bool lm51772_write(void *b, uint8_t reg, uint8_t *val) {
             assert(regs[0x0C] == 165 && !regs[0x0D]);
     }
     // Simulate an ambiguous failed write: hardware accepted it, caller saw failure.
+#ifdef Q10_COMMISSIONING
+    if (reg == 0xd0) {
+        if (*val & 1) regs[0x78] &= ~0x40;
+        else regs[0x78] |= 0x40;
+    }
+#endif
     regs[reg]=*val;
     return writes!=fail_write;
 }

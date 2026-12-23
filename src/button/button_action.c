@@ -2,6 +2,9 @@
 #include "bsp/drivers/lm51772/lm51772.h"
 #include "monitor/monitor_task.h"
 #include "regulator/regulator_task.h"
+#ifdef Q10_COMMISSIONING
+#include "regulator/regulator.h"
+#endif
 
 void button_short_press(void)
 {
@@ -12,5 +15,12 @@ void button_short_press(void)
         (void)monitor_protection_clear();
         return;
     }
+#ifdef Q10_COMMISSIONING
+    StartPhase phase = regulator_start_trace().phase;
+    if (phase == START_DISCHARGE || phase == START_RAMP) {
+        regulator_output_set_generation(false, generation);
+        return;
+    }
+#endif
     regulator_output_set_generation(!regulator_output_get(), generation);
 }

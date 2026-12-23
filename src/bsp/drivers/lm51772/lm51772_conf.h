@@ -68,7 +68,7 @@
 // R73: 60 uA ISET current requires 0.6 V, leaving more Q4 gate-drive headroom.
 #define LM51772_EXT_ILIM_CURRENT_SOURCE_R (10000.0F)
 
-// Board 1126002 rework: R125 replaced by a jumper; R120 is the only shunt.
+// Board 1126002 rework: Q9 bypasses R125. Only R120 sets the current scale.
 #define LM51772_EXT_ILIM_FIXED_SHUNT_R (0.020F)
 
 #define LM51772_EXT_ILIM_RATIO_COEFF                                           \

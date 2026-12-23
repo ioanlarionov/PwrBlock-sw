@@ -15,6 +15,13 @@
  */
 
 #include "regulator.h"
+#ifdef Q10_COMMISSIONING
+#include "monitor/monitor_task.h"
+static osStatus_t cold_start(uint32_t generation);
+static bool stop_stage(void);
+static void invalidate_stage(void);
+static StartTrace start_trace;
+#endif
 
 #include <math.h>
 #include "sys_status/sys_status.h"
@@ -103,6 +110,9 @@ osStatus_t regulator_drv_reset(void)
         return osError;
     }
 
+#ifdef Q10_COMMISSIONING
+    start_trace = (StartTrace){.terminal_mv = INT32_MIN, .lm_status = 256};
+#endif
     lm_drv.i_target_ma        = LM51772_DEFAULT_I_OUT;
     lm_drv.v_target_mv        = LM51772_DEFAULT_V_OUT;
     lm_drv.is_hiv_mode        = true;
@@ -133,7 +143,7 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
         lm51772_off();
         lm_drv.is_init = false;
         lm_drv.voltage_config_valid = false;
-        // R125 is a jumper on board 1126002: keep Q9 selected at all times.
+        // Q9 bypasses R125. Keep the 20 mOhm path selected at all times.
         lm51772_shunt_fixed_20mohm_init();
 
         if (input_voltage_protection_setup() != osOK) break;
@@ -191,11 +201,17 @@ osStatus_t regulator_drv_setup(uint32_t voltage_mv, uint32_t current_ma)
             break;
         }
 
-        // Enable convertion (Power stage)
-        if (regulator_drv_conv_en_set(true) != osOK) {
-            status = osError;
-            break;
-        }
+#ifdef Q10_COMMISSIONING
+        // Discharge with conversion disabled, 25 mA setting. Do not select
+        // discharge-until-threshold (nominal threshold is still 500 mV).
+        uint8_t d2;
+        if (modify(LM51772_REG_MFR_SPECIFIC_D2, 0x0f,
+                   LM51772_MFR_SPECIFIC_D2_DISCHARGE_CONFIG0) != osOK ||
+            read(LM51772_REG_MFR_SPECIFIC_D2, &d2) != osOK ||
+            (d2 & 0x3f) != 0x32 || !stop_stage()) break;
+#else
+        if (regulator_drv_conv_en_set(true) != osOK) break;
+#endif
 
         status = osOK;
     } while (0);
@@ -317,13 +333,28 @@ osStatus_t regulator_drv_output_set_generation(bool is_enabled, uint32_t generat
     if (osMutexAcquire(lm_drv.mutex, osWaitForever) != osOK) {
         return osError;
     }
+#ifdef Q10_COMMISSIONING
+    if (is_enabled) {
+        osMutexRelease(lm_drv.mutex);
+        return cold_start(generation);
+    }
+    if (lm_drv.is_init && !stop_stage()) {
+        invalidate_stage();
+        start_trace.phase = START_IO;
+        osMutexRelease(lm_drv.mutex);
+        return osError;
+    }
+    start_trace.phase = START_IDLE;
+#else
     if (is_enabled && !lm_drv.is_init) {
         osMutexRelease(lm_drv.mutex);
         return osErrorResource;
     }
+#endif
     lm_drv.is_drv1_en = is_enabled;
     const bool notify_off = !is_enabled && lm_drv.mode != REGULATOR_DRV_OUT_MODE_OFF;
     if (!is_enabled) lm_drv.mode = REGULATOR_DRV_OUT_MODE_OFF;
+#ifndef Q10_COMMISSIONING
     if (is_enabled) {
         lm51772_output_set_guarded(true,generation);
         lm_drv.is_drv1_en = lm51772_output_get();
@@ -332,6 +363,7 @@ osStatus_t regulator_drv_output_set_generation(bool is_enabled, uint32_t generat
             return osErrorResource;
         }
     }
+#endif
     osMutexRelease(lm_drv.mutex);
     if (notify_off && lm_drv.callbacks.on_mode_change) {
         lm_drv.callbacks.on_mode_change();
@@ -462,6 +494,206 @@ static bool write_code(uint16_t code)
            stage_write(LM51772_REG_VOUT_TARGET1_LSB, lsb) && code_matches(code);
 }
 
+#ifdef Q10_COMMISSIONING
+// 1126002, rev.1: VBUS is on VOUT (after Q10). There is no ADC at TP51.
+// 1.30 mF * 32 V / 17.5 mA = 2.38 s. This wait is a discharge budget,
+// NOT a measurement of the source side. Only for attended, unloaded tests.
+#define START_DISCHARGE_MS 2600U
+#define START_SAMPLE_MS     110U  // two complete INA windows including tolerance
+#define START_ZERO_MV        50
+#define START_TRACK_MV      200
+#define START_STEP_MV       100U
+#define START_STEP_MS         5U
+
+
+
+StartTrace regulator_start_trace(void)
+{
+    StartTrace snapshot = {.phase = START_IO};
+    if (lm_drv.mutex && osMutexAcquire(lm_drv.mutex, osWaitForever) == osOK) {
+        snapshot = start_trace;
+        osMutexRelease(lm_drv.mutex);
+    }
+    return snapshot;
+}
+
+static void publish_start(StartTrace *trace, StartPhase phase)
+{
+    trace->phase = phase;
+    if (osMutexAcquire(lm_drv.mutex, osWaitForever) == osOK) {
+        start_trace = *trace;
+        osMutexRelease(lm_drv.mutex);
+    }
+}
+
+static bool stop_stage(void)
+{
+    // Do not change LM_EN or acknowledge a status bit on a normal stop.
+    return regulator_drv_conv_en_set(false) == osOK &&
+           matches(LM51772_REG_MFR_SPECIFIC_D0, 1, 0);
+}
+
+static void invalidate_stage(void)
+{
+    lm51772_output_cancel();
+    lm51772_off();
+    lm_drv.is_init = false;
+    lm_drv.voltage_config_valid = false;
+    lm_drv.is_drv1_en = false;
+}
+
+static bool start_allowed(const DividerTransition *t, bool gate)
+{
+    return t->generation == lm51772_output_generation() &&
+           lm51772_output_get() == gate && !lm51772_alert_active() &&
+           lm51772_shunt_20mohm_selected() &&
+           t->contracts && t->contracts == diagnostic_pd_contracts &&
+           t->losses == diagnostic_pd_losses &&
+           sys_status_get(SYS_STATUS_SRC_PWR_IN) == SYS_STATUS_OK &&
+           sys_status_get(SYS_STATUS_SRC_MONITOR) == SYS_STATUS_OK;
+}
+
+static bool start_wait(const DividerTransition *t, bool gate, uint32_t ms)
+{
+    const uint32_t freq = osKernelGetTickFreq();
+    const uint32_t begin = osKernelGetTickCount();
+    const uint32_t period = (freq * ms + 999U) / 1000U;
+    const uint32_t slice = (freq * 5U + 999U) / 1000U;
+    if (!freq) return false;
+    do {
+        if (!start_allowed(t, gate) || osDelay(slice) != osOK) return false;
+    } while (osKernelGetTickCount() - begin < period);
+    return start_allowed(t, gate);
+}
+
+static bool start_status(StartTrace *trace, bool running)
+{
+    uint8_t status;
+    if (read(LM51772_REG_STATUS_BYTE, &status) != osOK) return false;
+    trace->lm_status = status;
+    return status == (running ? 0U : LM51772_STATUS_BYTE_OFF_Msk);
+}
+
+static bool start_configuration(uint8_t running, uint8_t d8)
+{
+    // D2[5:4] = minimum DVS slew, [3:2] = 25 mA discharge,
+    // [1] = discharge with CONV_EN, [0] = no threshold cutoff.
+    return matches(LM51772_REG_MFR_SPECIFIC_D0, 1, running) &&
+           matches(LM51772_REG_MFR_SPECIFIC_D8, 0xf0, d8) &&
+           matches(LM51772_REG_MFR_SPECIFIC_D2, 0x3f, 0x32) &&
+           matches(LM51772_REG_MFR_SPECIFIC_D3, 0xc0, 0x80) &&
+           matches(LM51772_REG_IVP_VOLTAGE, 0xff, REGULATOR_INPUT_IVP_CODE) &&
+           matches(LM51772_REG_MFR_SPECIFIC_D9, 0x20, 0x20) &&
+           matches(LM51772_REG_USB_PD_CONTROL_0, LM51772_USB_PD_CONTROL_0_FORCE_DISCH_Msk, 0);
+}
+
+static bool start_sample(StartTrace *s, int32_t expected)
+{
+    int32_t mv;
+    if (!monitor_start_vbus(&mv)) return false;
+    s->terminal_mv = mv;
+    const int32_t limit = expected ? START_TRACK_MV : START_ZERO_MV;
+    return mv >= expected - limit && mv <= expected + limit;
+}
+
+static osStatus_t cold_start(uint32_t generation)
+{
+    // Only the regulator worker can start or reconfigure the converter.
+    // Keep its mutex free: button OFF, telemetry and alert processing must run.
+    const DividerTransition t = {.generation = generation,
+        .contracts = diagnostic_pd_contracts, .losses = diagnostic_pd_losses};
+    const uint32_t step = lm_drv.is_hiv_mode ? 20U : 10U;
+    const uint8_t d8 = lm_drv.is_hiv_mode ? 0xf0 : 0x70;
+    const uint32_t final = lm_drv.v_calib_mv / step * step;
+    StartTrace s = {.terminal_mv = INT32_MIN, .lm_status = 256};
+    StartPhase fault = START_INTERLOCK;
+    if (lm51772_output_get()) return osOK; // repeated ON is idempotent
+    if (!t.contracts || sys_status_get(SYS_STATUS_SRC_PWR_IN) != SYS_STATUS_OK) {
+        fault = START_NO_PD;
+        goto fail;
+    }
+    if (!lm_drv.is_init || !lm_drv.voltage_config_valid ||
+        !lm_drv.is_ext_curr_lim_en || final > PWRBLOCK_MAX_VOLTAGE_MV ||
+        final < (lm_drv.is_hiv_mode ? 3300U : 1000U) || !start_allowed(&t, false))
+        goto fail;
+
+    publish_start(&s, START_DISCHARGE);
+    fault = START_IO;
+    if (!stop_stage() || !start_configuration(0, d8))
+        goto fail;
+    s.command_mv = final < DIVIDER_PARK_MV ? final : DIVIDER_PARK_MV;
+    if (!write_code(s.command_mv / step)) goto fail;
+    fault = START_INTERLOCK;
+    if (!start_wait(&t, false, START_DISCHARGE_MS)) goto fail;
+    // CONV_EN readback is only the command. Independently require the
+    // LM51772 STATUS_BYTE.OFF indication with no warning or fault bits.
+    fault = START_IO;
+    if (!start_status(&s, false)) goto fail;
+    fault = START_RESIDUAL;
+    if (!start_sample(&s, 0) || !start_wait(&t, false, START_SAMPLE_MS) ||
+        !start_sample(&s, 0)) goto fail;
+    fault = START_IO;
+    if (!start_configuration(0, d8) || !code_matches(s.command_mv / step) ||
+        !start_status(&s, false) || !start_allowed(&t, false)) goto fail;
+
+    // Assert the gate request BEFORE enabling conversion. With a P-channel
+    // switch the pin state does not guarantee conduction at low source voltage.
+    lm51772_output_set_guarded(true, generation);
+    fault = START_RESIDUAL;
+    if (!start_wait(&t, true, START_SAMPLE_MS) || !start_sample(&s, 0)) goto fail;
+    publish_start(&s, START_RAMP);
+    fault = START_IO;
+    if (!start_configuration(0, d8) || !code_matches(s.command_mv / step) ||
+        !start_status(&s, false) || !start_allowed(&t, true) ||
+        regulator_drv_conv_en_set(true) != osOK || !start_configuration(1, d8))
+        goto fail;
+    for (;;) {
+        fault = START_TRACKING;
+        if (!start_wait(&t, true, START_SAMPLE_MS) ||
+            !start_status(&s, true) ||
+            !start_sample(&s, (int32_t)s.command_mv) ||
+            !start_configuration(1, d8) ||
+            !start_allowed(&t, true)) goto fail;
+        if (s.command_mv == final) break;
+        // Bound each group of DVS writes and verify actual VBUS every volt.
+        const uint32_t group = s.command_mv + 1000U;
+        while (s.command_mv < final && s.command_mv < group) {
+            uint32_t next = s.command_mv + START_STEP_MV;
+            if (next > final) next = final;
+            fault = START_IO;
+            if (!start_allowed(&t, true) || !start_status(&s, true) ||
+                !write_code(next / step) ||
+                !start_wait(&t, true, START_STEP_MS)) goto fail;
+            s.command_mv = next;
+        }
+    }
+    lm_drv.is_drv1_en = true;
+    publish_start(&s, START_RUNNING);
+    return osOK;
+
+fail:
+    if (generation != lm51772_output_generation()) fault = START_CANCELLED;
+    lm51772_output_cancel();
+    lm_drv.is_drv1_en = false;
+    if (lm_drv.is_init && !stop_stage()) {
+        invalidate_stage();
+        fault = START_IO;
+    }
+    publish_start(&s, fault);
+    return osErrorResource;
+}
+
+void regulator_start_poll(void)
+{
+    if (lm_drv.is_drv1_en && !lm51772_output_get()) {
+        lm_drv.is_drv1_en = false;
+        if (!stop_stage()) invalidate_stage();
+        StartTrace s = regulator_start_trace();
+        publish_start(&s, START_CANCELLED);
+    }
+}
+#endif
+
 static bool verify_stage(const DividerTransition *t, uint8_t d0, uint8_t d8, uint16_t code)
 {
     return matches(LM51772_REG_MFR_SPECIFIC_D0, 0xff, d0) &&
@@ -487,6 +719,28 @@ static bool change_divider(bool high, uint16_t final_code)
     const uint16_t park = DIVIDER_PARK_MV / old_step;
     const uint16_t next = DIVIDER_PARK_MV / (high ? 20 : 10);
     trace_work.stage = 1;
+#ifdef Q10_COMMISSIONING
+    // During a range change, remove the gate and stop before selecting
+    // the new divider. Even a previously live output must restart cold.
+    if (!lm_drv.voltage_config_valid || !lm_drv.is_ext_curr_lim_en ||
+        !stop_stage() || !stage_read(LM51772_REG_MFR_SPECIFIC_D0, &running, 1, 0) ||
+        !stage_read(LM51772_REG_MFR_SPECIFIC_D8, &old_d8, 0xf0, high ? 0x70 : 0xf0) ||
+        !verify_stage(&t, running, old_d8, lm_drv.v_calib_mv / old_step))
+        return false;
+    trace_work.stage = 3;
+    uint32_t stop_ms, select_ms;
+    if (!wait_isolated(&t, DIVIDER_PAUSE_MS, &stop_ms) ||
+        !verify_stage(&t, running, old_d8, lm_drv.v_calib_mv / old_step))
+        return false;
+    trace_work.stage = 4;
+    uint8_t target = old_d8 ^ LM51772_MFR_SPECIFIC_D8_SEL_FB_DIV20_Msk;
+    if (!write_code(park) || (high && !write_code(next)) ||
+        !stage_write(LM51772_REG_MFR_SPECIFIC_D8, target) ||
+        !write_code(next) || !verify_stage(&t, running, target, next) ||
+        !wait_isolated(&t, DIVIDER_PAUSE_MS, &select_ms) ||
+        !write_code(final_code) ||
+        !verify_stage(&t, running, target, final_code)) return false;
+#else
     if (!lm_drv.voltage_config_valid || !lm_drv.is_ext_curr_lim_en)
         return failed_at(6, 0, 0, 0, 0);
     if (!stage_read(LM51772_REG_MFR_SPECIFIC_D0, &running, 1, 1) ||
@@ -538,6 +792,7 @@ static bool change_divider(bool high, uint16_t final_code)
         if (!lm_drv.is_drv1_en && t.generation == lm51772_output_generation())
             return failed_at(7, 0, 0, 0, 0);
     }
+#endif
     trace_work.stage = 10;
     last_stop_ms = stop_ms;
     last_select_ms = select_ms;
@@ -566,6 +821,10 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
     uint8_t d8 = 0, d0 = 0, check = 0;
     osStatus_t status = osError;
     bool crossing = lm_drv.is_init && high != lm_drv.is_hiv_mode;
+#ifdef Q10_COMMISSIONING
+    uint32_t generation = lm51772_output_generation();
+    bool restore = crossing && lm_drv.is_drv1_en && lm51772_output_get();
+#endif
     if (crossing) {
         changing_divider = true;
         osMutexRelease(lm_drv.mutex);
@@ -624,6 +883,10 @@ osStatus_t regulator_drv_vout_set(uint32_t voltage_mv)
     }
     changing_divider = false;
     osMutexRelease(lm_drv.mutex);
+#ifdef Q10_COMMISSIONING
+    if (status == osOK && restore && generation == lm51772_output_generation())
+        return cold_start(generation);
+#endif
     return status;
 }
 
@@ -661,7 +924,7 @@ osStatus_t regulator_drv_ilim_set(uint32_t current_ma)
     lm_drv.i_calib_ma =
         constrain_f(i_calib_f, LM51772_CURRENT_MIN_MA, LM51772_CURRENT_MAX_MA);
 
-    // R125 jumper build: the physical shunt is always R120 = 20 mOhm.
+    // With Q9 selected, the current shunt is R120 = 20 mOhm.
     // Current changes must not touch SNS_SW or D8 (CDC gain / voltage divider).
 
     if (lm_drv.is_ext_curr_lim_en == false) {

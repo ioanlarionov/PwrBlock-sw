@@ -7,7 +7,7 @@
 #include "control/control.h"
 #include "current_callback.h"
 
-static float reference_current, scpi_current;
+static float reference_current, scpi_current, direct_mv = 1000;
 static bool allow_wait;
 static uint32_t waited_ms;
 osStatus_t osMutexAcquire(osMutexId_t m, uint32_t t) { (void)m; (void)t; return osOK; }
@@ -30,7 +30,7 @@ bool ina229_reg_read(Ina229RegisterName r, uint8_t *d) {
     (void)r; (void)d; return true;
 }
 void ina229_abort(void) { assert(!"unexpected read failure"); }
-float ina229_deserialize_vbus(const uint8_t *d) { (void)d; return 1000; }
+float ina229_deserialize_vbus(const uint8_t *d) { (void)d; return direct_mv; }
 float ina229_deserialize_vshunt(const uint8_t *d) { (void)d; return 0; }
 float ina229_deserialize_current(const uint8_t *d) { (void)d; return reference_current; }
 float ina229_deserialize_power(const uint8_t *d) { (void)d; return 0; }
@@ -56,6 +56,16 @@ int main(int argc, char **argv) {
         /* Worst-case two windows with -1% oscillator frequency. */
         assert(waited_ms * 1000.0 >= 2.0 * 16 * 3 * 1052 / .99);
         assert(waited_ms <= 150);
+        return 0;
+    }
+    if (!strcmp(argv[1], "start_vbus")) {
+        int32_t mv = 222;
+        assert(!monitor_start_vbus(&mv) && mv == 222);
+        monitor_io_mtx = (void *)1;
+        direct_mv = -74;
+        assert(monitor_start_vbus(&mv) && mv == -74);
+        direct_mv = 4901;
+        assert(monitor_start_vbus(&mv) && mv == 4901);
         return 0;
     }
     int32_t ma=atoi(argv[1]);

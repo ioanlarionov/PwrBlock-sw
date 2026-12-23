@@ -184,6 +184,19 @@ static void sync_protection_status(void)
     );
 }
 
+bool monitor_start_vbus(int32_t *mv)
+{
+    uint8_t raw[3];
+    if (!mv || !lock_io()) return false;
+    protection_poll();
+    bool ok = !protection_faults() && read(INA229_REG_VBUS, raw);
+    if (ok) *mv = (int32_t)ina229_deserialize_vbus(raw);
+    else if (!protection_faults()) protection_io_fault();
+    sync_protection_status();
+    osMutexRelease(monitor_io_mtx);
+    return ok;
+}
+
 bool monitor_protection_set(ProtectionKind kind, uint32_t value)
 {
     if (!lock_io()) return false;

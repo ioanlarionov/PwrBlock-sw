@@ -67,6 +67,9 @@ void lm51772_output_set(bool enabled);
  * Call during setup while conversion is disabled; current changes never call it.
  */
 void lm51772_shunt_fixed_20mohm_init(void);
+#ifdef Q10_COMMISSIONING
+bool lm51772_shunt_20mohm_selected(void);
+#endif
 
 /* Output safety interlock. trip is ISR-safe; rearm NEVER enables the output. */
 void lm51772_output_trip(void);

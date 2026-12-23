@@ -130,6 +130,13 @@ void lm51772_output_set(bool enabled)
     lm51772_output_set_guarded(enabled, lm51772_output_generation());
 }
 
+#ifdef Q10_COMMISSIONING
+bool lm51772_shunt_20mohm_selected(void)
+{
+    return HAL_GPIO_ReadPin(SNS_SW_GPIO_Port, SNS_SW_Pin) == GPIO_PIN_SET;
+}
+#endif
+
 void lm51772_shunt_fixed_20mohm_init(void)
 {
     // PC13 high selects Q9 / 20 mOhm. GPIO boot state is also high.

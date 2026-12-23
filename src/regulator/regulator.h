@@ -19,6 +19,20 @@
 #include <cmsis_os2.h>
 #include <stdbool.h>
 
+#ifdef Q10_COMMISSIONING
+typedef enum {
+    START_IDLE, START_DISCHARGE, START_RAMP, START_RUNNING, START_NO_PD,
+    START_INTERLOCK, START_RESIDUAL, START_IO, START_TRACKING, START_CANCELLED
+} StartPhase;
+typedef struct {
+    StartPhase phase;
+    uint32_t command_mv, lm_status;
+    int32_t terminal_mv;
+} StartTrace;
+StartTrace regulator_start_trace(void);
+void regulator_start_poll(void);
+#endif
+
 /**
  * @brief Regulator driver output mode typedef.
  *

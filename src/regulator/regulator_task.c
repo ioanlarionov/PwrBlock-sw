@@ -221,12 +221,7 @@ bool regulator_output_get(void)
 
 void regulator_output_toggle(void)
 {
-    RegulatorQueueMessage msg;
-    msg.cmd     = REGULATOR_CMD_SET_OUT_EN;
-    msg.output_generation = lm51772_output_generation();
-    msg.value.u = regulator_drv_output_get() ? false : true;
-
-    osMessageQueuePut(regulator_q, &msg, 0U, 0U);
+    regulator_output_set(!regulator_drv_output_get());
 }
 
 bool regulator_calib_wp_get(void)
@@ -338,12 +333,19 @@ static void regulator_fsm_check_queue(void)
                 // Soft start delay
                 osDelay(500);
 
+#ifdef Q10_COMMISSIONING
+                // Never recall an unknown high voltage/current during repair.
+                Preset_t preset = {0};
+                preset.cell.v_out = 5000;
+                preset.cell.i_out = 500;
+#else
                 // Recall preset upfront so setup can soft-start straight to
                 // its targets instead of DVS-ramping to them right after the
                 // power stage is enabled
                 Preset_t preset;
                 preset_read(&preset, REGULATOR_DEFAULT_MEM_CELL_RECALL);
 
+#endif
                 // Default setup of DC-DC regulator
                 if (regulator_drv_setup(preset.cell.v_out, preset.cell.i_out) ==
                     osOK) {
@@ -444,6 +446,10 @@ static void regulator_fsm_check_queue(void)
 
 static void regulator_fsm_poll_drv(void)
 {
+#ifdef Q10_COMMISSIONING
+    // Also cover a hardware ALERT or an OFF dropped by a full queue.
+    regulator_start_poll();
+#endif
     // No power-off flag
     // Poll status register from DC-DC driver
     if (regulator_drv_mode_poll() == osError) {
