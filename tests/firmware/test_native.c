@@ -10,10 +10,14 @@
 
 static uint8_t regs[256];
 static bool output, lm_en;
+#ifdef Q10_COMMISSIONING
+static unsigned boot_flags, ack_count;
+static bool sticky_uv, stuck_en2;
+#endif
 static unsigned shunt_init_calls;
 static float dac_voltage;
 static unsigned reads, writes, fail_read, fail_write, corrupt_read;
-static unsigned event_count, events[2048], gpio_on;
+static unsigned event_count, events[8192], gpio_on;
 static SysStatus states[SYS_STATUS_SRC_NUM];
 static RegulatorQueueMessage queued;
 static bool have_message;
@@ -30,13 +34,21 @@ uint32_t osKernelGetTickFreq(void) { return 1000; }
 uint32_t osKernelGetTickCount(void) { return ticks; }
 bool lm51772_alert_active(void) { return false; }
 osStatus_t osDelay(uint32_t t) {
+#ifdef BENCH_10R_SCPI
+    for (uint32_t i = 0; i < t; ++i) regulator_bench_tick();
+#endif
     ticks += t;
+#ifndef Q10_CONTINUOUS
     if (changing_divider) assert(!output);
+#endif
     if (ticks == inject_at) {
         if (action == 1) regulator_output_set(false);
         if (action == 2) diagnostic_pd_losses++;
         if (action == 3) states[SYS_STATUS_SRC_MONITOR] = SYS_STATUS_FAULT;
         if (action == 4) regs[LM51772_REG_STATUS_BYTE] = 0x08;
+#ifdef BENCH_80R
+        if (action == 8) lm51772_output_trip();
+#endif
         if (action == 6) regs[LM51772_REG_STATUS_BYTE] = 0;
 #ifdef Q10_COMMISSIONING
         if (action == 7) button_short_press();
@@ -66,13 +78,25 @@ osStatus_t calib_const_store(CalibConst_t *c) { (void)c; return osOK; }
 osStatus_t preset_init(void) { return osOK; }
 osStatus_t preset_read(Preset_t *p, uint8_t n) { (void)n; p->cell=(PresetProperties_t){3300,500}; return osOK; }
 osStatus_t preset_write(Preset_t *p, uint8_t n) { (void)p; (void)n; return osOK; }
-void dac_write(float v) { dac_voltage=v; }
+#ifdef BENCH_80R
+static uint32_t dac_output;
+#endif
+void dac_write(float v) {
+    dac_voltage=v;
+#ifdef BENCH_80R
+    dac_output=(uint32_t)(v * (4095.0F / 2.5F) + 0.5F);
+#endif
+}
 void lm51772_shunt_fixed_20mohm_init(void) { assert(!lm_en); shunt_init_calls++; event(30); }
 void lm51772_on(void) {
     assert(regs[LM51772_REG_IVP_VOLTAGE]==126);
     assert((regs[LM51772_REG_MFR_SPECIFIC_D3]&0xC0)==0x80);
     uint8_t d8 = regs[LM51772_REG_MFR_SPECIFIC_D8];
+#ifdef BENCH_80R
+    assert(!(d8 & LM51772_MFR_SPECIFIC_D8_EN_CDC));
+#else
     assert(d8 & LM51772_MFR_SPECIFIC_D8_EN_CDC);
+#endif
     assert((d8 & LM51772_MFR_SPECIFIC_D8_CDC_GAIN_Msk) == LM51772_MFR_D8_CDC_GAIN_2000mv);
     lm_en=true; event(21);
 }
@@ -85,7 +109,8 @@ uint32_t lm51772_output_generation(void) { return output_epoch; }
 void lm51772_output_set_guarded(bool enabled,uint32_t epoch) {
 #ifdef Q10_COMMISSIONING
     if (enabled && epoch == output_epoch) {
-        assert(!(regs[0xd0] & 1) && ticks >= 2710);
+        assert(!(regs[0xd0] & 1) && !(regs[0x81] & 3) && ticks >= 2710);
+        assert(regs[0x78] == 0x40);
         assert(((regs[0x0d]&15)*256U+regs[0x0c]) * (regs[0xd8]&128 ? 20U : 10U) <= 3300);
     }
 #endif
@@ -94,25 +119,44 @@ void lm51772_output_set_guarded(bool enabled,uint32_t epoch) {
 bool lm51772_read(void *b, uint8_t reg, uint8_t *val) {
     (void)b; reads++; event(100+reg);
     if (reads==fail_read) return false;
+#ifdef Q10_COMMISSIONING
+    if (reg == 3) {
+        assert(lm_en && !output && !(regs[0xd0]&1) && !(regs[0x81]&3));
+        ++ack_count;
+        if (!sticky_uv) regs[0x78] = 0x40;
+    }
+#endif
     *val=regs[reg];
     if (reads==corrupt_read) *val ^= 0x80;
     return true;
 }
 bool lm51772_write(void *b, uint8_t reg, uint8_t *val) {
+#ifdef BENCH_HOST
+    if (output && (regs[0xd0] & 1)) assert(reg != 0x0c && reg != 0x0d);
+#endif
     (void)b; writes++; event(400+reg);
     // At every divider change the actual modeled power stage must be stopped.
     if (reg==LM51772_REG_MFR_SPECIFIC_D8 && ((regs[reg]^*val)&0x80)) {
         assert(!(regs[LM51772_REG_MFR_SPECIFIC_D0]&1));
+#ifdef Q10_CONTINUOUS
+        if (output) {
+            assert(changing_divider && !(regs[0x81] & 3) && !(regs[0xd2] & 0x43));
+            assert(regs[0x78]==0x40 && regs[0x0C]==200 && !regs[0x0D]);
+        }
+#else
         assert(!output);
+#endif
         // Initial setup keeps EN low. Runtime selection must keep EN released.
         assert(lm_en == changing_divider);
-        if (changing_divider && (*val & 0x80))
+        if (changing_divider && !output && (*val & 0x80))
             assert(regs[0x0C] == 165 && !regs[0x0D]);
     }
     // Simulate an ambiguous failed write: hardware accepted it, caller saw failure.
 #ifdef Q10_COMMISSIONING
-    if (reg == 0xd0) {
-        if (*val & 1) regs[0x78] &= ~0x40;
+    if (reg == 0x81 && stuck_en2) *val |= 1;
+    if (reg == 0xd0 || reg == 0x81) {
+        uint8_t other = regs[reg == 0xd0 ? 0x81 : 0xd0];
+        if ((*val | other) & 1) regs[0x78] &= ~0x40;
         else regs[0x78] |= 0x40;
     }
 #endif
@@ -126,6 +170,11 @@ static void fresh(void) {
     action = inject_at = ticks = 0;
     memset(&lm_drv,0,sizeof(lm_drv)); clear_trace(); output=lm_en=false;
     regs[LM51772_REG_MFR_SPECIFIC_D8]=0x84;
+#ifdef Q10_COMMISSIONING
+    regs[0x81] = 1; // CONV_EN2 reset state observed on 1126002
+    regs[0x78] = 0x40 | boot_flags;
+    ack_count = 0;
+#endif
     RegulatorCallbacks cb={.on_mode_change=regulator_on_mode_change_cb};
     assert(regulator_drv_init(&cb)==osOK);
     assert(regulator_drv_setup(5000,500)==osOK);

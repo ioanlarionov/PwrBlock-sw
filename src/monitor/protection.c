@@ -1,20 +1,48 @@
 /* INA229 hardware comparators + MCU-held output interlock.
  * TI INA229 Rev.A: SOVL 5uV, BOVL 3.125mV, TEMP 7.8125mC,
  * POWER limit = 256 * 3.2 * (5 / 2^19) = 1/128 W.
- * Measuring shunt is 30mOhm, distinct from LM51772's fixed 20mOhm.
+ * Measuring shunt is 30mOhm, independent of LM51772 current limiting.
  */
 #include "protection.h"
+#include "config/protection_limits.h"
 #include "bsp/drivers/lm51772/lm51772.h"
 #include <stddef.h>
 
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+// Compare each conversion, not the 16-sample average. Keep ALERT latched.
+#define ALERT_CONFIG      0x8000U
+#ifdef Q10_CONTINUOUS
+// Preserve the last commissioning image's power-up thresholds. The host
+// sets operating thresholds with the usual protection commands at OFF.
+#define CURRENT_LIMIT_MA 400U
+#define BUS_LIMIT_MV 9000U
+#define BENCH_OCP_MAX_MA PWRBLOCK_OCP_MAX_MA
+#define BENCH_OVP_MAX_MV PWRBLOCK_OVP_MAX_MV
+#else
+#include "config/bench_limits.h"
+#define CURRENT_LIMIT_MA  BENCH_OCP_MA
+#define BUS_LIMIT_MV      BENCH_OVP_MV
+#endif
+#define ADC_READBACK      0xF140U
+#else
 #define ALERT_CONFIG      0xA000U /* ALATCH=1, SLOWALERT=1, active-low */
+#define CURRENT_LIMIT_MA  PWRBLOCK_OCP_MAX_MA
+#define BUS_LIMIT_MV      PWRBLOCK_OVP_MAX_MV
+#define ADC_READBACK      0xFB6AU
+#endif
 #define ALERT_CONFIG_MASK 0xF000U
 #define TEMP_80C          10240
 static const uint32_t           minimum[]   = {1000, 10, 10, 80000};
 /* Owner-authorized 1126002 diagnostic threshold (2026-12-11).
  * OPP margin only: CV/CC limits and PD working-power budget are unchanged. */
-static const uint32_t           maximum[]   = {33000, 5000, 110000, 80000};
-static const uint32_t           defaults[]  = {33000, 5000, 110000, 80000};
+#ifndef BENCH_OCP_MAX_MA
+#define BENCH_OCP_MAX_MA CURRENT_LIMIT_MA
+#endif
+#ifndef BENCH_OVP_MAX_MV
+#define BENCH_OVP_MAX_MV BUS_LIMIT_MV
+#endif
+static const uint32_t           maximum[]   = {BENCH_OVP_MAX_MV, BENCH_OCP_MAX_MA, 110000, 80000};
+static const uint32_t           defaults[]  = {BUS_LIMIT_MV, CURRENT_LIMIT_MA, 110000, 80000};
 static const Ina229RegisterName registers[] = {
     INA229_REG_BOVL,
     INA229_REG_SOVL,
@@ -54,7 +82,16 @@ static bool write16(Ina229RegisterName reg, uint16_t value)
 static bool verified(Ina229RegisterName reg, uint16_t value)
 {
     uint16_t actual;
-    return write16(reg, value) && read16(reg, &actual) && actual == value;
+    if (!write16(reg, value) || !read16(reg, &actual) || actual != value)
+        return false;
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+    if (reg == INA229_REG_SOVL) {
+        uint16_t negative = (uint16_t)(0U - value);
+        return write16(INA229_REG_SUVL, negative) &&
+               read16(INA229_REG_SUVL, &actual) && actual == negative;
+    }
+#endif
+    return true;
 }
 
 static void trip(uint32_t reason)
@@ -78,9 +115,14 @@ static uint32_t decode(uint16_t diag)
     uint32_t result = 0;
     if (diag & (1U << 4)) result |= PROT_OVP;
     if (diag & (1U << 6)) result |= PROT_OCP;
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+    if (diag & (1U << 5)) result |= PROT_OCP;
+#else
+    if (diag & (1U << 5)) result |= PROT_MONITOR;
+#endif
     if (diag & (1U << 2)) result |= PROT_OPP;
     if (diag & (1U << 7)) result |= PROT_OTP;
-    if (!(diag & 1U) || (diag & ((1U << 9) | (1U << 5) | (1U << 3))))
+    if (!(diag & 1U) || (diag & ((1U << 9) | (1U << 3))))
         result |= PROT_MONITOR;
     return result;
 }
@@ -106,9 +148,13 @@ static bool check_configuration(void)
     uint16_t value;
     /* Detect monitor resets, range changes and lost threshold writes. */
     if (!read16(INA229_REG_CONFIG, &value) || (value & 0x0010U) ||
-        !read16(INA229_REG_ADC_CONFIG, &value) || value != 0xFB6AU ||
+        !read16(INA229_REG_ADC_CONFIG, &value) || value != ADC_READBACK ||
         !read16(INA229_REG_SHUNT_CAL, &value) || value != 3750U)
         return false;
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+    if (!read16(INA229_REG_SUVL, &value) ||
+        value != (uint16_t)(0U - thresholds[PROT_CURRENT])) return false;
+#endif
     for (unsigned i = 0; i < 4; i++)
         if (!read16(registers[i], &value) || value != thresholds[i])
             return false;

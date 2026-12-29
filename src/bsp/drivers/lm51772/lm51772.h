@@ -48,6 +48,9 @@ bool lm51772_write(void* bus_handler, uint8_t reg_addr, uint8_t* tx_buff);
  *
  */
 void lm51772_on(void);
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+bool lm51772_write_target_pair(void *bus_handler, uint8_t bytes[2]);
+#endif
 
 /**
  * @brief Disabling LM51772 driver

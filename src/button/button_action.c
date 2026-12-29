@@ -8,6 +8,11 @@
 
 void button_short_press(void)
 {
+#ifdef BENCH_80R
+    // A local press is always an immediate stop during the attended run.
+    regulator_output_set(false);
+    return;
+#endif
     /* Capture before inspecting the monitor: a later trip/clear must not turn
      * this old press into a new output-enable command. */
     uint32_t generation = lm51772_output_generation();

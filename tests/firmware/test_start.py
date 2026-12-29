@@ -24,3 +24,12 @@ def test_start_abort(start_native, case):
 @pytest.mark.case_name("Read signed VBUS directly and reject unavailable monitor")
 def test_start_vbus(monitor_native):
     verify_case(monitor_native, "start_vbus")
+
+
+@pytest.mark.case_name("Dual LM51772 stop and explicit boot latch acknowledgement")
+@pytest.mark.parametrize("case", [
+    "dual_off", "stuck_second", "forced", "uv_clean", "uv_sticky", "uv_mixed",
+    "uv_residual", "uv_no_pd", "uv_during", "uv_late", "uv_en2",
+])
+def test_dual_enable(start_native, case):
+    verify_case(start_native, case)

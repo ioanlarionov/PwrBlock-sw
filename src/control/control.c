@@ -21,6 +21,56 @@
 
 #include "ntc/ntc.h"
 
+#ifdef BENCH_30R_SCPI
+#include "config/bench_limits.h"
+#include <math.h>
+
+// SCPI owns the requested limits. The driver remains parked at 5 V / 500 mA
+// until the worker takes an immutable copy on OUTP ON.
+static uint16_t requested_mv = 5000, requested_ma = 500;
+static bool voltage_valid = true, current_valid = true;
+
+static scpi_result_t set_requested(scpi_t *ctx, bool voltage)
+{
+    scpi_number_t p;
+    bool *valid = voltage ? &voltage_valid : &current_valid;
+    *valid = false;  // A rejected command must not arm an old setting.
+    if (!SCPI_ParamNumber(ctx, scpi_special_numbers_def, &p, TRUE))
+        return SCPI_RES_ERR;
+    if (p.unit != SCPI_UNIT_NONE && p.unit != (voltage ? SCPI_UNIT_VOLT : SCPI_UNIT_AMPER)) {
+        SCPI_ErrorPush(ctx, SCPI_ERROR_INVALID_SUFFIX);
+        return SCPI_RES_ERR;
+    }
+    if (regulator_bench_busy() || regulator_output_get()) {
+        SCPI_ErrorPush(ctx, SCPI_ERROR_EXECUTION_ERROR);
+        return SCPI_RES_ERR;
+    }
+    if (p.special || !isfinite(p.content.value)) goto invalid;
+    double m = p.content.value * 1000.0;
+    if (!(m >= 0 && m <= BENCH_MAX_SET_MV)) goto invalid;
+    uint16_t val = (uint16_t)(m + 0.5);
+    if (fabs(m - val) > 0.0001) goto invalid;
+    if (voltage) {
+        if (val != 5000 && (val < BENCH_MIN_SET_MV || val > BENCH_MAX_SET_MV || val % 20U))
+            goto invalid;
+        requested_mv = val;
+    } else {
+#ifdef BENCH_10R_SCPI
+        if (val != 500 && !bench_step_allowed(val))
+#else
+        if (val != 500 && (val < BENCH_MIN_SET_MA || val > BENCH_MAX_SET_MA))
+#endif
+            goto invalid;
+        requested_ma = val;
+    }
+    *valid = true;
+    return SCPI_RES_OK;
+invalid:
+    SCPI_ErrorPush(ctx, SCPI_ERROR_ILLEGAL_PARAMETER_VALUE);
+    return SCPI_RES_ERR;
+}
+#endif
+
 // Capability text string
 const char CAPABILITY[] = "DCPSUPPLY";
 
@@ -42,7 +92,20 @@ scpi_result_t SCPI_Output(scpi_t* context)
     if (!SCPI_ParamBool(context, &state, TRUE)) {
         return SCPI_RES_ERR;
     }
-    // Update sate of DC-DC driver via thread
+#ifdef BENCH_80R
+    if (state) {
+#ifdef BENCH_30R_SCPI
+        if (voltage_valid && current_valid &&
+            bench_profile_allowed(requested_mv, requested_ma, monitor_protection_get(PROT_CURRENT),
+                                  monitor_protection_get(PROT_VOLTAGE)) &&
+            regulator_bench_request(requested_mv, requested_ma))
+            return SCPI_RES_OK;
+#endif
+        SCPI_ErrorPush(context, SCPI_ERROR_EXECUTION_ERROR);
+        return SCPI_RES_ERR;
+    }
+#endif
+    // Update state of DC-DC driver via thread
     regulator_output_set(state);
     return SCPI_RES_OK;
 }
@@ -64,6 +127,9 @@ scpi_result_t SCPI_SystemCapabilityQ(scpi_t* context)
 
 scpi_result_t SCPI_Current(scpi_t* context)
 {
+#ifdef BENCH_30R_SCPI
+    return set_requested(context, false);
+#else
     // Read first parameter if present
     scpi_number_t param;
     if (!SCPI_ParamNumber(context, scpi_special_numbers_def, &param, TRUE)) {
@@ -81,6 +147,7 @@ scpi_result_t SCPI_Current(scpi_t* context)
     // Update Ilim of DC-DC driver via thread
     regulator_i_set(val_ma);
     return SCPI_RES_OK;
+#endif
 }
 
 scpi_result_t SCPI_CurrentQ(scpi_t* context)
@@ -91,17 +158,29 @@ scpi_result_t SCPI_CurrentQ(scpi_t* context)
     scpi_number_t par;
     if (!SCPI_ParamNumber(context, scpi_special_numbers_def, &par, FALSE)) {
         // If no parameter, than reply current val of current
+#ifdef BENCH_30R_SCPI
+        val = requested_ma;
+#else
         val = regulator_i_get();
+#endif
     }
     else {
         // Select by special number descriptor
         switch (par.content.tag) {
             case SCPI_NUM_MIN: {
+#ifdef BENCH_30R_SCPI
+                val = BENCH_MIN_SET_MA;
+#else
                 val = regulator_i_min_get();
+#endif
                 break;
             }
             case SCPI_NUM_MAX: {
+#ifdef BENCH_30R_SCPI
+                val = BENCH_MAX_SET_MA;
+#else
                 val = regulator_i_max_get();
+#endif
                 break;
             }
             default: {
@@ -118,6 +197,9 @@ scpi_result_t SCPI_CurrentQ(scpi_t* context)
 
 scpi_result_t SCPI_Voltage(scpi_t* context)
 {
+#ifdef BENCH_30R_SCPI
+    return set_requested(context, true);
+#else
     // Read first parameter if present
     scpi_number_t param;
     if (!SCPI_ParamNumber(context, scpi_special_numbers_def, &param, TRUE)) {
@@ -135,6 +217,7 @@ scpi_result_t SCPI_Voltage(scpi_t* context)
     // Update Vout of DC-DC driver via thread
     regulator_v_set(val_mv);
     return SCPI_RES_OK;
+#endif
 }
 
 scpi_result_t SCPI_VoltageQ(scpi_t* context)
@@ -145,17 +228,29 @@ scpi_result_t SCPI_VoltageQ(scpi_t* context)
     scpi_number_t par;
     if (!SCPI_ParamNumber(context, scpi_special_numbers_def, &par, FALSE)) {
         // If no parameter, than reply current val of voltage
+#ifdef BENCH_30R_SCPI
+        val = requested_mv;
+#else
         val = regulator_v_get();
+#endif
     }
     else {
         // Select by special number descriptor
         switch (par.content.tag) {
             case SCPI_NUM_MIN: {
+#ifdef BENCH_30R_SCPI
+                val = BENCH_MIN_SET_MV;
+#else
                 val = regulator_v_min_get();
+#endif
                 break;
             }
             case SCPI_NUM_MAX: {
+#ifdef BENCH_30R_SCPI
+                val = BENCH_MAX_SET_MV;
+#else
                 val = regulator_v_max_get();
+#endif
                 break;
             }
             default: {
@@ -286,7 +381,10 @@ scpi_result_t SCPI_SourceStatusQ(scpi_t* context)
 scpi_result_t SCPI_SourceStatusClear(scpi_t* context)
 {
     (void)context;
-    regulator_status_clear();
+    if (regulator_status_clear() != 0) {
+        SCPI_ErrorPush(context, SCPI_ERROR_EXECUTION_ERROR);
+        return SCPI_RES_ERR;
+    }
     return SCPI_RES_OK;
 }
 

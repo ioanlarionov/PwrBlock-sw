@@ -32,7 +32,13 @@
 
 // TinyUSB Threads
 #define OS_TUD_PRIORITY   osPriorityNormal
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+// CDC dispatches SCPI in tud_cdc_rx_cb on the USB task. Its 256-byte
+// buffer stays on this stack through newlib float formatting (e.g. VOLT?).
+#define OS_TUD_STACK_SIZE 4096U
+#else
 #define OS_TUD_STACK_SIZE 1024
+#endif
 #define OS_TUD_NAME       "tud_app_task"
 
 #define OS_TMC_PRIORITY   osPriorityBelowNormal
@@ -45,7 +51,13 @@
 #define OS_IND_NAME       "led_app_task"
 
 #define OS_REGULATOR_PRIORITY   osPriorityNormal
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+// The attended run nests the ramp, INA229 checks and RTOS waits.
+// CMSIS uses bytes. The cc6 register-read path alone reached 512 bytes.
+#define OS_REGULATOR_STACK_SIZE 2048U
+#else
 #define OS_REGULATOR_STACK_SIZE 512
+#endif
 #define OS_REGULATOR_NAME       "regulator_app_task"
 
 #define OS_BUTTON_PRIORITY   osPriorityNormal

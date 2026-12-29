@@ -33,6 +33,9 @@ typedef enum
     REGULATOR_CMD_INIT,
     REGULATOR_CMD_DEINIT,
     REGULATOR_CMD_SET_OUT_EN,
+#ifdef BENCH_80R
+    REGULATOR_CMD_BENCH,
+#endif
     REGULATOR_CMD_SET_V,
     REGULATOR_CMD_SET_I,
     REGULATOR_CMD_PRESET_RECALL,
@@ -56,6 +59,9 @@ typedef struct
     {
         uint32_t u;
         float    f;
+#ifdef BENCH_30R_SCPI
+        struct { uint16_t mv, ma; } cc;
+#endif
     } value;
 } RegulatorQueueMessage;
 
@@ -198,6 +204,84 @@ uint32_t regulator_i_min_get(void)
 {
     return regulator_drv_i_min_get();
 }
+
+#ifdef BENCH_30R_SCPI
+#include "config/bench_limits.h"
+// A single outstanding ON, including queue time and the return to OFF.
+static bool bench_busy;
+#ifndef BENCH_HOST
+#include "stm32g0xx.h"
+#endif
+static bool bench_try_claim(void)
+{
+#ifndef BENCH_HOST
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+#endif
+    bool idle = !__atomic_load_n(&bench_busy, __ATOMIC_ACQUIRE);
+    if (idle) __atomic_store_n(&bench_busy, true, __ATOMIC_RELEASE);
+#ifndef BENCH_HOST
+    __set_PRIMASK(mask);
+#endif
+    return idle;
+}
+
+bool regulator_bench_busy(void)
+{
+    return __atomic_load_n(&bench_busy, __ATOMIC_ACQUIRE);
+}
+
+#ifdef BENCH_SCPI
+static uint32_t wait_ms = 400, hold_ms = 440;
+
+uint32_t regulator_bench_time_ms(bool hold)
+{
+    return hold ? hold_ms : wait_ms;
+}
+
+bool regulator_bench_time_set(bool hold, uint32_t ms)
+{
+    // Same ownership as a queued start. No timing changes during a pulse.
+    if (!bench_try_claim()) return false;
+    bool ok = !lm51772_output_get() && ms >= 1 && ms <= (hold ? 1000U : 2000U);
+    if (ok) {
+        if (hold) hold_ms = ms;
+        else wait_ms = ms;
+    }
+    __atomic_store_n(&bench_busy, false, __ATOMIC_RELEASE);
+    return ok;
+}
+#endif
+
+bool regulator_bench_request(uint16_t mv, uint16_t ma)
+{
+    RegulatorQueueMessage msg = {
+        .cmd = REGULATOR_CMD_BENCH, .value.cc = {mv, ma},
+        .output_generation = lm51772_output_generation()
+    };
+    if (!regulator_q || lm51772_output_get() ||
+#if defined(BENCH_10R_SCPI) && !defined(BENCH_SCPI)
+        !bench_step_allowed(ma) || mv != bench_command_mv(ma) ||
+#else
+        ma < BENCH_MIN_SET_MA || ma > BENCH_MAX_SET_MA ||
+#endif
+        mv < BENCH_MIN_SET_MV || mv > BENCH_MAX_SET_MV || mv % 20U ||
+        !bench_try_claim()) return false;
+    if (osMessageQueuePut(regulator_q, &msg, 0U, 0U) == osOK) return true;
+    __atomic_store_n(&bench_busy, false, __ATOMIC_RELEASE);
+    return false;
+}
+#elif defined(BENCH_80R)
+bool regulator_bench_request(void)
+{
+    if (!regulator_q || lm51772_output_get()) return false;
+    RegulatorQueueMessage msg = {
+        .cmd = REGULATOR_CMD_BENCH,
+        .output_generation = lm51772_output_generation()
+    };
+    return osMessageQueuePut(regulator_q, &msg, 0U, 0U) == osOK;
+}
+#endif
 
 void regulator_output_set(bool val)
 {
@@ -362,6 +446,18 @@ static void regulator_fsm_check_queue(void)
                 sys_status_set(SYS_STATUS_SRC_REGULATOR, SYS_STATUS_OFF);
                 break;
             }
+#ifdef BENCH_80R
+            case REGULATOR_CMD_BENCH:
+#ifdef BENCH_30R_SCPI
+                if (msg.output_generation == lm51772_output_generation())
+                    regulator_bench_run(msg.output_generation, msg.value.cc.mv, msg.value.cc.ma);
+                __atomic_store_n(&bench_busy, false, __ATOMIC_RELEASE);
+#else
+                if (msg.output_generation == lm51772_output_generation())
+                    regulator_bench_run(msg.output_generation);
+#endif
+                break;
+#endif
             case REGULATOR_CMD_SET_OUT_EN: {
                 // Faults inhibit ON only. OFF must always reach PB14.
                 if (!msg.value.u ||

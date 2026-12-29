@@ -44,6 +44,15 @@ bool lm51772_write(void* bus_handler, uint8_t reg_addr, uint8_t* tx_buff)
            ) == HAL_OK;
 }
 
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+// LM51772 Rev D p.62, I2C auto-increment, LSB at 0x0C then MSB at 0x0D.
+bool lm51772_write_target_pair(void *bus_handler, uint8_t bytes[2])
+{
+    return HAL_I2C_Mem_Write_IT((I2C_HandleTypeDef *)bus_handler, LM51772_ADDR,
+        LM51772_REG_VOUT_TARGET1_LSB, I2C_MEMADD_SIZE_8BIT, bytes, 2) == HAL_OK;
+}
+#endif
+
 void lm51772_on(void)
 {
     HAL_GPIO_WritePin(LM_EN_GPIO_Port, LM_EN_Pin, GPIO_PIN_SET);

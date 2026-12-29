@@ -1,5 +1,6 @@
 #include "scpi_def.h"
 #include "regulator/regulator.h"
+#include "regulator/regulator_task.h"
 #include "indication/indication.h"
 #include "control/control.h"
 #include "control/protection_control.h"
@@ -19,6 +20,79 @@ extern size_t  buffer_in_len;
 extern uint32_t diagnostic_reset_flags;
 extern volatile uint32_t diagnostic_pd_contracts;
 extern volatile uint32_t diagnostic_pd_losses;
+
+#ifdef BENCH_SCPI
+#include <math.h>
+
+static scpi_result_t bench_time(scpi_t *ctx, bool hold)
+{
+    scpi_number_t p;
+    scpi_parameter_t extra;
+    if (!SCPI_ParamNumber(ctx, scpi_special_numbers_def, &p, TRUE))
+        return SCPI_RES_ERR;
+    if (SCPI_Parameter(ctx, &extra, FALSE) || p.special ||
+        (p.unit != SCPI_UNIT_NONE && p.unit != SCPI_UNIT_SECOND))
+        goto invalid;
+    double ms = p.content.value * 1000.;
+    if (!isfinite(ms) || ms < 0.99999 || ms > (hold ? 1000.00001 : 2000.00001))
+        goto invalid;
+    uint32_t duration = (uint32_t)(ms + .5);
+    if (fabs(ms - duration) > .00001) goto invalid;
+    if (!regulator_bench_time_set(hold, duration)) {
+        SCPI_ErrorPush(ctx, SCPI_ERROR_EXECUTION_ERROR);
+        return SCPI_RES_ERR;
+    }
+    return SCPI_RES_OK;
+invalid:
+    SCPI_ErrorPush(ctx, SCPI_ERROR_ILLEGAL_PARAMETER_VALUE);
+    return SCPI_RES_ERR;
+}
+
+static scpi_result_t SCPI_CCWait(scpi_t *ctx) { return bench_time(ctx, false); }
+static scpi_result_t SCPI_CCHold(scpi_t *ctx) { return bench_time(ctx, true); }
+static scpi_result_t SCPI_CCWaitQ(scpi_t *ctx)
+{
+    SCPI_ResultDouble(ctx, regulator_bench_time_ms(false) / 1000.);
+    return SCPI_RES_OK;
+}
+static scpi_result_t SCPI_CCHoldQ(scpi_t *ctx)
+{
+    SCPI_ResultDouble(ctx, regulator_bench_time_ms(true) / 1000.);
+    return SCPI_RES_OK;
+}
+static scpi_result_t SCPI_CCCountQ(scpi_t *ctx)
+{
+    if (regulator_bench_busy()) return SCPI_RES_ERR;
+    SCPI_ResultUInt32(ctx, regulator_bench_count());
+    return SCPI_RES_OK;
+}
+static scpi_result_t SCPI_CCSampleQ(scpi_t *ctx)
+{
+    int32_t i;
+    BenchSample a;
+    if (!SCPI_ParamInt32(ctx, &i, TRUE) || i < 0 || regulator_bench_busy() ||
+        !regulator_bench_sample((uint32_t)i, &a)) return SCPI_RES_ERR;
+    SCPI_ResultUInt32(ctx, a.pair_us);
+    SCPI_ResultInt32(ctx, a.mv);
+    SCPI_ResultInt32(ctx, a.ma);
+    SCPI_ResultUInt32(ctx, a.mode_lag_us);
+    SCPI_ResultUInt32(ctx, a.mode);
+    SCPI_ResultUInt32(ctx, a.status);
+    return SCPI_RES_OK;
+}
+#endif
+
+#ifdef Q10_CONTINUOUS
+static scpi_result_t SCPI_OutputModeQ(scpi_t *ctx)
+{
+    RegulatorDrvOutMode mode = regulator_drv_mode_get();
+    const char *name = !regulator_output_get() ? "OFF" :
+        mode == REGULATOR_DRV_OUT_MODE_CC ? "CC" :
+        mode == REGULATOR_DRV_OUT_MODE_CV ? "CV" : "START";
+    SCPI_ResultCharacters(ctx, name, strlen(name));
+    return SCPI_RES_OK;
+}
+#endif
 
 static scpi_result_t SCPI_DividerQ(scpi_t* context)
 {
@@ -100,6 +174,56 @@ static scpi_result_t SCPI_ButtonLedAuto(scpi_t* context)
 }
 
 #ifdef Q10_COMMISSIONING
+#ifdef BENCH_80R
+#ifndef BENCH_30R_SCPI
+static scpi_result_t SCPI_BenchRun(scpi_t *ctx)
+{
+    if (regulator_bench_request()) return SCPI_RES_OK;
+    SCPI_ErrorPush(ctx, SCPI_ERROR_EXECUTION_ERROR);
+    return SCPI_RES_ERR;
+}
+#endif
+static scpi_result_t SCPI_BenchQ(scpi_t *ctx)
+{
+    BenchTrace t = regulator_bench_trace();
+    SCPI_ResultUInt32(ctx, t.phase);
+    SCPI_ResultUInt32(ctx, t.delay_us);
+    SCPI_ResultUInt32(ctx, t.dac_before);
+    SCPI_ResultUInt32(ctx, t.dac_after);
+    SCPI_ResultInt32(ctx, t.before_mv);
+    SCPI_ResultInt32(ctx, t.before_ma);
+    SCPI_ResultInt32(ctx, t.after_mv);
+    SCPI_ResultInt32(ctx, t.after_ma);
+    SCPI_ResultUInt32(ctx, t.status);
+    SCPI_ResultUInt32(ctx, t.cv_mode);
+    SCPI_ResultInt32(ctx, t.first_cc_mv);
+    SCPI_ResultInt32(ctx, t.first_cc_ma);
+    SCPI_ResultUInt32(ctx, t.first_cc_status);
+    SCPI_ResultUInt32(ctx, t.first_cc_mode);
+    SCPI_ResultUInt32(ctx, t.last_cc_mode);
+    SCPI_ResultUInt32(ctx, t.rise_delay_us);
+    SCPI_ResultUInt32(ctx, t.rise_mv);
+    SCPI_ResultUInt32(ctx, t.target_code);
+    SCPI_ResultUInt32(ctx, t.target_delay_us);
+    SCPI_ResultUInt32(ctx, t.sample_delay_us);
+    SCPI_ResultUInt32(ctx, t.issue_delay_us);
+    SCPI_ResultUInt32(ctx, t.cc_seen_us);
+    SCPI_ResultInt32(ctx, t.charge_max_ma);
+    SCPI_ResultInt32(ctx, t.charge_pair_mv);
+    SCPI_ResultUInt32(ctx, t.charge_read_us);
+    SCPI_ResultUInt32(ctx, t.cc_ready_us);
+    return SCPI_RES_OK;
+}
+#endif
+
+static scpi_result_t SCPI_UvQ(scpi_t *ctx)
+{
+    uint32_t values[6];
+    if (!regulator_uv_snapshot(values)) return SCPI_RES_ERR;
+    for (unsigned i = 0; i < 6; ++i) SCPI_ResultUInt32(ctx, values[i]);
+    return SCPI_RES_OK;
+}
+
 static scpi_result_t SCPI_StartQ(scpi_t *ctx)
 {
     StartTrace t = regulator_start_trace();
@@ -113,6 +237,21 @@ static scpi_result_t SCPI_StartQ(scpi_t *ctx)
 
 const scpi_command_t scpi_commands[] = {
 #ifdef Q10_COMMISSIONING
+#ifdef BENCH_80R
+#ifndef BENCH_30R_SCPI
+    {.pattern = "DIAGnostic:RESistor:RUN", .callback = SCPI_BenchRun},
+#endif
+#ifdef BENCH_SCPI
+    {.pattern = "DIAGnostic:RESistor:WAIT", .callback = SCPI_CCWait},
+    {.pattern = "DIAGnostic:RESistor:WAIT?", .callback = SCPI_CCWaitQ},
+    {.pattern = "DIAGnostic:RESistor:HOLD", .callback = SCPI_CCHold},
+    {.pattern = "DIAGnostic:RESistor:HOLD?", .callback = SCPI_CCHoldQ},
+    {.pattern = "DIAGnostic:RESistor:POINts?", .callback = SCPI_CCCountQ},
+    {.pattern = "DIAGnostic:RESistor:DATA?", .callback = SCPI_CCSampleQ},
+#endif
+    {.pattern = "DIAGnostic:RESistor?", .callback = SCPI_BenchQ},
+#endif
+    {.pattern = "DIAGnostic:UV?", .callback = SCPI_UvQ},
     {.pattern = "DIAGnostic:STARt?", .callback = SCPI_StartQ},
 #endif
     {.pattern = "DIAGnostic:DIVider:TRACe?", .callback = SCPI_DividerTraceQ},
@@ -267,6 +406,9 @@ const scpi_command_t scpi_commands[] = {
     {.pattern="[SOURce]:POWer:PROTection:LEVel", .callback=SCPI_PowerProtectionLevel},
     {.pattern="[SOURce]:POWer:PROTection:LEVel?", .callback=SCPI_PowerProtectionLevelQ},
     {.pattern="[SOURce]:TEMPerature:PROTection:LEVel?", .callback=SCPI_TemperatureProtectionLevelQ},
+#ifdef Q10_CONTINUOUS
+    {.pattern="OUTPut:MODE?", .callback=SCPI_OutputModeQ},
+#endif
     {.pattern="OUTPut:PROTection:TRIPped?", .callback=SCPI_ProtectionTrippedQ},
     {.pattern="OUTPut:PROTection:REASon?", .callback=SCPI_ProtectionReasonQ},
     {.pattern="OUTPut:PROTection:CLEar", .callback=SCPI_ProtectionClear},

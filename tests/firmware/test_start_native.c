@@ -44,10 +44,52 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     const char *name = argv[1];
+    if (!strncmp(name, "uv_", 3)) boot_flags = 8;
+    if (!strcmp(name, "uv_mixed")) boot_flags |= 0x10;
     fresh();
     off();
     assert((regs[0xd2] & 0x3f) == 0x32);
-    if (!strcmp(name, "cold_boot")) {
+    assert(regs[0x81] == 0 && !ack_count);
+    if (!strcmp(name, "dual_off")) {
+        regs[0x81] = 0x81;
+        regs[0xd0] = 0x33;
+        assert(regulator_drv_output_set(false) == osOK);
+        assert(regs[0x81] == 0x80 && regs[0xd0] == 0x32 && !gpio_on);
+        regs[0x81] = 1;
+        fail_write = writes + 1;
+        assert(regulator_drv_output_set(false) != osOK);
+        assert(!lm_en && !regs[0x81]);
+    } else if (!strcmp(name, "stuck_second")) {
+        stuck_en2 = true;
+        rejected();
+        assert(!lm_en && !gpio_on);
+    } else if (!strcmp(name, "forced")) {
+        regs[0x81] = 2;
+        rejected();
+        assert(regs[0x81] == 0 && !gpio_on && !lm_en);
+    } else if (!strncmp(name, "uv_", 3)) {
+        uint32_t uv[6];
+        assert(regulator_uv_snapshot(uv) && uv[0] == (0x40|boot_flags) && !uv[1]);
+        assert(uv[3] == uv[0] && uv[4] == uv[0] && !uv[5]);
+        if (!strcmp(name, "uv_clean")) {
+            assert(regulator_drv_clear_faults() == osOK && ack_count == 1);
+            assert(regs[0x78] == 0x40 && !output);
+            assert(regulator_drv_clear_faults() != osOK && ack_count == 1);
+            start();
+        } else {
+            if (!strcmp(name, "uv_sticky")) sticky_uv = true;
+            if (!strcmp(name, "uv_residual")) residual = 51;
+            if (!strcmp(name, "uv_no_pd")) states[SYS_STATUS_SRC_PWR_IN] = SYS_STATUS_OFF;
+            if (!strcmp(name, "uv_late")) { inject_at=150; action=4; }
+            if (!strcmp(name, "uv_during")) { inject_at=40; action=2; }
+            if (!strcmp(name, "uv_en2")) regs[0x81] = 1;
+            assert(regulator_drv_clear_faults() != osOK);
+            assert(ack_count == (unsigned)(sticky_uv || !strcmp(name, "uv_late")));
+            assert(regulator_drv_clear_faults() != osOK);
+            rejected();
+            assert(!gpio_on);
+        }
+    } else if (!strcmp(name, "cold_boot")) {
         assert(lm_en && shunt_init_calls == 1 && gpio_on == 0 && !ticks);
     } else if (!strcmp(name, "order")) {
         start();

@@ -197,6 +197,44 @@ bool monitor_start_vbus(int32_t *mv)
     return ok;
 }
 
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+// Read VBUS immediately after enabling LM. The full comparator/config
+// readback runs before conversion, again before PC13, and during the ramp.
+bool monitor_bench_rise(int32_t *mv)
+{
+    uint8_t raw[3];
+    if (!lock_io()) return false;
+    bool ok = !protection_faults() && read(INA229_REG_VBUS, raw);
+    if (ok) *mv = (int32_t)ina229_deserialize_vbus(raw);
+    else if (!protection_faults()) protection_io_fault();
+    osMutexRelease(monitor_io_mtx);
+    return ok;
+}
+
+// Use fresh register reads under the protection lock, not the cached telemetry.
+// protection_poll checks both signed limits and never acknowledges an active trip.
+bool monitor_bench_pair(int32_t *mv, int32_t *ma, uint32_t expected_ocp_ma,
+                        uint32_t expected_ovp_mv)
+{
+    uint8_t v[3], i[3];
+    if (!lock_io()) return false;
+    protection_poll();
+    bool ok = !protection_faults() && protection_get(PROT_CURRENT) == expected_ocp_ma &&
+              protection_get(PROT_VOLTAGE) == expected_ovp_mv;
+    if (ok && (!read(INA229_REG_VBUS, v) || !read(INA229_REG_CURRENT, i))) {
+        protection_io_fault();
+        ok = false;
+    }
+    if (ok) {
+        *mv = (int32_t)ina229_deserialize_vbus(v);
+        *ma = (int32_t)(ina229_deserialize_current(i) * 1000.0F);
+    }
+    sync_protection_status();
+    osMutexRelease(monitor_io_mtx);
+    return ok;
+}
+#endif
+
 bool monitor_protection_set(ProtectionKind kind, uint32_t value)
 {
     if (!lock_io()) return false;
@@ -259,11 +297,21 @@ static bool init(void)
 
     // Adc config
     Ina229ADCcfg adc_cfg = {
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+        .avg    = INA229_ADC_AVG_1,
+        .mode   = INA229_ADC_MODE_CONT_VBUS_VSUNT_DIETEMP,
+        .vbusct = INA229_ADC_CONV_T_50_US,
+        // VBUS 50 us, VSHUNT 1052 us, temperature 50 us, one sample.
+        // The next VBUS conversion is about 1.152 ms later.
+        .vshct  = INA229_ADC_CONV_T_1052_US,
+        .vtct   = INA229_ADC_CONV_T_50_US,
+#else
         .avg    = INA229_ADC_AVG_16,
         .mode   = INA229_ADC_MODE_CONT_VBUS_VSUNT_DIETEMP,
         .vbusct = INA229_ADC_CONV_T_1052_US,
         .vshct  = INA229_ADC_CONV_T_1052_US,
         .vtct   = INA229_ADC_CONV_T_1052_US,
+#endif
     };
     ina229_serialize_adc_cfg(adc_cfg, ctrl);
     if (write(INA229_REG_ADC_CONFIG, ctrl) == false) {

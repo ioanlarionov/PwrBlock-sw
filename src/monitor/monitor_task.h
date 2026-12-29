@@ -31,6 +31,11 @@ uint32_t monitor_vsbus_get(void);
 // Direct signed VBUS read, with monitor configuration and faults checked.
 // The caller must allow for the INA229 averaging window after a change.
 bool monitor_start_vbus(int32_t *mv);
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+bool monitor_bench_rise(int32_t *mv);
+bool monitor_bench_pair(int32_t *mv, int32_t *ma, uint32_t expected_ocp_ma,
+                        uint32_t expected_ovp_mv);
+#endif
 
 /**
  * @brief Safe getter of current flowing via shunt (output).

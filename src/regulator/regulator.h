@@ -31,6 +31,45 @@ typedef struct {
 } StartTrace;
 StartTrace regulator_start_trace(void);
 void regulator_start_poll(void);
+bool regulator_uv_snapshot(uint32_t *values);
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+typedef struct {
+    uint32_t phase, delay_us, dac_before, dac_after, status;
+    int32_t before_mv, before_ma, after_mv, after_ma;
+    // Keep the raw CC_OPERATION register distinct from STATUS_BYTE.OFF.
+    uint32_t cv_mode, first_cc_status, first_cc_mode, last_cc_mode;
+    int32_t first_cc_mv, first_cc_ma;
+    uint32_t rise_delay_us, rise_mv, target_code, target_delay_us, sample_delay_us;
+    uint32_t issue_delay_us, cc_seen_us;
+    int32_t charge_max_ma, charge_pair_mv;
+    uint32_t charge_read_us, cc_ready_us;
+} BenchTrace;
+#ifdef BENCH_80R
+BenchTrace regulator_bench_trace(void);
+#ifdef BENCH_SCPI
+// Relative to the first rising VBUS read. The LM mode is read after the INA pair.
+typedef struct {
+    uint32_t pair_us;
+    uint16_t mv;  // VBUS is unsigned and OVP can exceed 32.767 V.
+    int16_t ma;
+    uint16_t mode_lag_us;
+    uint8_t mode, status;
+} BenchSample;
+bool regulator_bench_time_set(bool hold, uint32_t ms);
+uint32_t regulator_bench_time_ms(bool hold);
+uint32_t regulator_bench_count(void);
+bool regulator_bench_sample(uint32_t index, BenchSample *out);
+#endif
+#ifdef BENCH_10R_SCPI
+void regulator_bench_tick(void);
+#endif
+#ifdef BENCH_30R_SCPI
+void regulator_bench_run(uint32_t generation, uint16_t mv, uint16_t ma);
+#else
+void regulator_bench_run(uint32_t generation);
+#endif
+#endif
+#endif
 #endif
 
 /**

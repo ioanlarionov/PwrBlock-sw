@@ -125,7 +125,12 @@ extern "C" {
 
 // CDC FIFO size of TX and RX
 #define CFG_TUD_CDC_RX_BUFSIZE (TUD_OPT_HIGH_SPEED ? 512 : 64)
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+// Retain the whole DIAG:RES? response across USB full-speed packets.
+#define CFG_TUD_CDC_TX_BUFSIZE (TUD_OPT_HIGH_SPEED ? 512 : 256)
+#else
 #define CFG_TUD_CDC_TX_BUFSIZE (TUD_OPT_HIGH_SPEED ? 512 : 64)
+#endif
 
 // Vendor FIFO size of TX and RX
 // If zero: vendor endpoints will not be buffered

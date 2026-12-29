@@ -107,6 +107,14 @@ uint32_t regulator_i_min_get(void);
  * @param val True - out is enabled, false - out is disabled.
  */
 void regulator_output_set(bool val);
+#ifdef BENCH_80R
+#ifdef BENCH_30R_SCPI
+bool regulator_bench_busy(void);
+bool regulator_bench_request(uint16_t mv, uint16_t ma);
+#else
+bool regulator_bench_request(void);
+#endif
+#endif
 
 /* Preserve the generation of a user action across monitor checks/queueing. */
 void regulator_output_set_generation(bool val, uint32_t generation);

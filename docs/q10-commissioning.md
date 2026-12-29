@@ -1,14 +1,28 @@
 # Q10 cold start on 1126002
 
-This branch builds an attended, no-load commissioning profile by default.
-The board needs R120 = 20 mΩ, Q9 selected, R125 bypassed, and a working
-LM51772 discharge path. First bench point is 5 V / 0.5 A with the load off.
-Do not connect an external source to the output. Check the actual fitted
-parts and voltage ratings, including FL2, before considering higher voltages.
+## Continuous operation
+
+The default Q10 build with no resistor profile selected uses Q10_CONTINUOUS.
+For the serial interface build in a fresh directory with
+`-DQ10_COMMISSIONING=ON -DUSB_MODE=cdc`. The output remains active in CV
+or CC until OFF, a button press, loss of power or a fault. There is no
+capture deadline. `OUTP:MODE?` reports OFF, START, CV or CC using the
+regulator poll of LM51772 CC_OPERATION. `OUTP?` reports the gate state.
+Set voltage, current and protections with the usual SCPI commands. A
+comparator change disconnects the output and requires a new ON.
+
+Board 1126002 uses Q9 on the fixed 20 mΩ path. INA229 uses a separate
+measurement shunt. Both polarities of OCP are armed, with 1052 µs shunt
+and 50 µs VBUS conversions. At boot the limits are 9 V and 0.4 A, so
+check the protection settings before enabling a load. Calibration is
+read from storage. Fast capture builds remain optional for comparison
+with historical data. See [SCPI capture mode](cc-scpi.md).
+
+Check the actual fitted parts and voltage ratings, including FL2, before
+increasing voltage. Disconnect external sources from the output.
 
 On PD setup the firmware selects 5 V / 0.5 A instead of recalling a preset.
-It leaves the terminal gate and conversion disabled. It keeps existing
-calibration, protection thresholds and INA timing. No shunt switching.
+It leaves the terminal gate and conversion disabled. It keeps existing calibration data. No shunt switching.
 
 ## Order of operations
 
@@ -20,14 +34,21 @@ calibration, protection thresholds and INA timing. No shunt switching.
    INA229 VBUS readings within ±50 mV of zero, 110 ms apart.
 3. Request Q10 conduction with conversion still stopped. Recheck VBUS,
    configuration, OFF and interlocks after 110 ms. Only then enable conversion.
-4. Wait for a complete averaged measurement. Require VBUS within ±200 mV
-   of the initial programmed voltage. Increase the target by at most 100 mV
-   every 5 ms, verifying both bytes. Check VBUS at least every volt and
-   at the final target, with STATUS_BYTE = 0. This tolerance is a startup
-   interlock, not the output accuracy specification.
-5. A live divider change disconnects Q10, stops conversion, switches the
-   divider while stopped and uses the same cold-start checks before restoring
-   ON. OFF, PD loss and trips invalidate outstanding requests. A second
+4. Time the first fast VBUS reading over 50 mV. With the lower of the
+   calibrated current and the calibrated 700 mA ceiling, check the initial
+   voltage, LM mode and protections starting at 13 ms. DIV20 retains the
+   single sample. On DIV10, repeat after one RTOS tick while CV is low or
+   STATUS_BYTE is still OFF. Require CV within ±200 mV with clear status
+   or valid current limiting by 30 ms from the first VBUS crossing.
+   Keep Q9 selected. Mark the transfer when ready, no earlier than 15 ms.
+   Five milliseconds later write the calibrated operating DAC code, then
+   issue both target bytes in one transaction. Verify readback and return
+   to the normal regulator loop. Both CV and CC are valid operating states.
+5. For these checks change the divider only with OUTP OFF. After a tracking
+   failure, disconnect Q10 and stop conversion. If a temporary startup
+   code was used, verify the stopped stage and restore the calibrated target
+   with readback before the next range selection. Reject unknown codes.
+   OFF, PD loss and trips invalidate outstanding requests. A second
    button press during startup cancels it. Failed starts need a new request.
    An unconfirmed power-stage stop also disables LM_EN and requires setup.
 

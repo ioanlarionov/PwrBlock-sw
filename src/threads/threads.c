@@ -17,11 +17,17 @@
 #include "threads.h"
 #include "bsp/drivers/wdg/hw_wdg.h"
 #include "threads_def.h"
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+#include "bsp/drivers/lm51772/lm51772.h"
+#endif
 
 #include "button/button_task.h"
 #include "indication/indication_task.h"
 #include "monitor/monitor_task.h"
 #include "regulator/regulator_task.h"
+#ifdef BENCH_10R_SCPI
+#include "regulator/regulator.h"
+#endif
 #include "sys_status/sys_status_task.h"
 #include "usbctrl/tud_task.h"
 #include "usbpd/usbpd_task.h"
@@ -132,10 +138,18 @@ void vApplicationStackOverflowHook(TaskHandle_t pxTask, char* pcTaskName)
     (void)pcTaskName;
 
     taskDISABLE_INTERRUPTS();
+#if defined(BENCH_80R) || defined(Q10_CONTINUOUS)
+    // PendSV runs on MSP. Disconnect the load immediately, without RTOS calls.
+    lm51772_output_trip();
+    for (;;) {}  // IWDG resets the MCU. Never resume the damaged task.
+#endif
 }
 
 void vApplicationTickHook(void)
 {
+#ifdef BENCH_10R_SCPI
+    regulator_bench_tick();
+#endif
     // HAL_IncTick();
     // USBPD_DPM_TimerCounter();
 }
