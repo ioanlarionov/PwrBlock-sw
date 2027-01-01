@@ -23,6 +23,9 @@
 #include "storage/preset.h"
 
 #include <cmsis_os2.h>
+#if defined(Q10_CONTINUOUS) && !defined(BENCH_HOST)
+#include "stm32g0xx.h"
+#endif
 
 #define REGULATOR_QUEUE_READ_TIMEOUT      (100)
 #define REGULATOR_QUEUE_SIZE              (5U)
@@ -33,6 +36,9 @@ typedef enum
     REGULATOR_CMD_INIT,
     REGULATOR_CMD_DEINIT,
     REGULATOR_CMD_SET_OUT_EN,
+#ifdef Q10_CONTINUOUS
+    REGULATOR_CMD_SCPI_RESET,
+#endif
 #ifdef BENCH_80R
     REGULATOR_CMD_BENCH,
 #endif
@@ -74,6 +80,79 @@ typedef enum
 
 static osMessageQueueId_t regulator_q;
 static RegulatorState     fsm_state;
+
+#ifdef Q10_CONTINUOUS
+// One SCPI producer. A reset is a single regulator transaction, not three
+// independently droppable queue messages. Reject ON until it succeeds.
+enum { RESET_OK, RESET_PENDING, RESET_FAILED };
+static uint32_t reset_state;
+
+static uint32_t reset_status(void)
+{
+    return __atomic_load_n(&reset_state, __ATOMIC_ACQUIRE);
+}
+
+static void reset_finish(bool ok)
+{
+    __atomic_store_n(&reset_state, ok ? RESET_OK : RESET_FAILED, __ATOMIC_RELEASE);
+}
+
+static bool submit_reset(void)
+{
+    if (reset_status() == RESET_PENDING) {
+        lm51772_output_cancel();
+        return false;
+    }
+    __atomic_store_n(&reset_state, RESET_PENDING, __ATOMIC_RELEASE);
+    lm51772_output_cancel();
+    RegulatorQueueMessage msg = {.cmd = REGULATOR_CMD_SCPI_RESET};
+    if (regulator_q && osMessageQueuePut(regulator_q, &msg, 0U, 0U) == osOK)
+        return true;
+    reset_finish(false);
+    return false;
+}
+
+bool regulator_scpi_reset(void)
+{
+    if (!submit_reset()) return false;
+    // The USB task can yield while the worker stops conversion and selects
+    // DIV10. Do not acknowledge *RST before the new setpoints are readable.
+    const uint32_t start = osKernelGetTickCount();
+    while (reset_status() == RESET_PENDING) {
+        if (osKernelGetTickCount() - start >= osKernelGetTickFreq() ||
+            osDelay(1) != osOK) return false;
+    }
+    return reset_status() == RESET_OK;
+}
+
+static bool apply_reset(void)
+{
+    // No CLEAR_FAULTS, protection rearm, EEPROM write or preset recall.
+    const uint32_t mv = regulator_drv_v_min_get();
+    const uint32_t ma = regulator_drv_i_min_get();
+    return regulator_drv_output_set(false) == osOK &&
+           !lm51772_output_get() && regulator_drv_divider() != 0 &&
+           regulator_drv_ilim_set(ma) == osOK &&
+           regulator_drv_vout_set(mv) == osOK &&
+           regulator_drv_ilim_get() == ma && regulator_drv_vout_get() == mv &&
+           !lm51772_output_get();
+}
+
+static bool enqueue_on(uint32_t generation)
+{
+    if (reset_status() != RESET_OK || !regulator_q) return false;
+    RegulatorQueueMessage msg = {
+        .cmd = REGULATOR_CMD_SET_OUT_EN, .value.u = 1,
+        .output_generation = generation
+    };
+    return osMessageQueuePut(regulator_q, &msg, 0U, 0U) == osOK;
+}
+
+bool regulator_scpi_enable(void)
+{
+    return enqueue_on(lm51772_output_generation());
+}
+#endif
 
 // Private prototypes
 static void regulator_fsm_check_queue(void);
@@ -290,6 +369,12 @@ void regulator_output_set(bool val)
 
 void regulator_output_set_generation(bool val, uint32_t generation)
 {
+#ifdef Q10_CONTINUOUS
+    if (val) {
+        (void)enqueue_on(generation);
+        return;
+    }
+#endif
     if (!val) lm51772_output_cancel();
     RegulatorQueueMessage msg = {
         .cmd = REGULATOR_CMD_SET_OUT_EN, .value.u = val,
@@ -434,7 +519,18 @@ static void regulator_fsm_check_queue(void)
                 if (regulator_drv_setup(preset.cell.v_out, preset.cell.i_out) ==
                     osOK) {
                     // Drop own queue
+#ifdef Q10_CONTINUOUS
+                    // Fail a pending reset before discarding its queue entry.
+                    // No new submission may race the flush.
+#ifndef BENCH_HOST
+                    int32_t lock = osKernelLock();
+#endif
+                    if (reset_status() == RESET_PENDING) reset_finish(false);
+#endif
                     osMessageQueueReset(regulator_q);
+#if defined(Q10_CONTINUOUS) && !defined(BENCH_HOST)
+                    if (lock >= 0) osKernelRestoreLock(lock);
+#endif
                     sys_status_set(SYS_STATUS_SRC_REGULATOR, SYS_STATUS_OK);
                 }
                 break;
@@ -458,8 +554,21 @@ static void regulator_fsm_check_queue(void)
 #endif
                 break;
 #endif
+#ifdef Q10_CONTINUOUS
+            case REGULATOR_CMD_SCPI_RESET: {
+                if (reset_status() != RESET_PENDING) break;
+                bool ok = apply_reset();
+                sys_status_set(SYS_STATUS_SRC_REGULATOR,
+                               ok ? SYS_STATUS_OFF : SYS_STATUS_FAULT);
+                reset_finish(ok);
+                break;
+            }
+#endif
             case REGULATOR_CMD_SET_OUT_EN: {
                 // Faults inhibit ON only. OFF must always reach PB14.
+#ifdef Q10_CONTINUOUS
+                if (msg.value.u && reset_status() != RESET_OK) break;
+#endif
                 if (!msg.value.u ||
                     (msg.output_generation == lm51772_output_generation() &&
                      sys_status_get(SYS_STATUS_SRC_MONITOR) != SYS_STATUS_FAULT)) {
@@ -484,8 +593,16 @@ static void regulator_fsm_check_queue(void)
                 Preset_t preset;
                 preset_read(&preset, msg.value.u);
                 // Update regulator
+#ifdef Q10_CONTINUOUS
+                // Finish here: expanding an earlier recall into two new
+                // messages could place them after a queued *RST.
+                if (regulator_drv_vout_set(preset.cell.v_out) != osOK ||
+                    regulator_drv_ilim_set(preset.cell.i_out) != osOK)
+                    sys_status_set(SYS_STATUS_SRC_REGULATOR, SYS_STATUS_FAULT);
+#else
                 regulator_v_set(preset.cell.v_out);
                 regulator_i_set(preset.cell.i_out);
+#endif
                 break;
             }
             case REGULATOR_CMD_PRESET_STORE: {
@@ -564,10 +681,48 @@ static void regulator_fsm_err(void)
 }
 
 // Callbacks
+#ifdef Q10_CONTINUOUS
+// Keep libscpi confined to the USB task. Accumulate edges observed by the
+// regulator even if the host never reads COND between mode changes.
+static uint32_t question_state(uint32_t next, uint32_t *rising)
+{
+    static uint32_t current = 3, events;
+#ifndef BENCH_HOST
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+#endif
+    // On a query use the last mode reported by the worker, unless PB14
+    // has already been deasserted by an asynchronous OFF or protection.
+    if (rising) next = current;
+    if (!lm51772_output_get()) next = 3U;
+    events |= next & ~current;
+    current = next;
+    if (rising) {
+        *rising = events;
+        events = 0;
+    }
+    const uint32_t result = current;
+#ifndef BENCH_HOST
+    __set_PRIMASK(mask);
+#endif
+    return result;
+}
+
+uint32_t regulator_questionable(uint32_t *rising)
+{
+    return question_state(3U, rising);
+}
+#endif
+
 static void regulator_on_mode_change_cb(void)
 {
     // Update system status state
-    switch (regulator_drv_mode_get()) {
+    RegulatorDrvOutMode mode = regulator_drv_mode_get();
+#ifdef Q10_CONTINUOUS
+    question_state(mode == REGULATOR_DRV_OUT_MODE_CC ? 1U :
+                   mode == REGULATOR_DRV_OUT_MODE_CV ? 2U : 3U, NULL);
+#endif
+    switch (mode) {
         case REGULATOR_DRV_OUT_MODE_OFF: {
             sys_status_set(SYS_STATUS_SRC_REGULATOR, SYS_STATUS_OFF);
             break;

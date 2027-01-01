@@ -21,6 +21,12 @@
 
 void regulator_app_task(void* argument);
 
+#ifdef Q10_CONTINUOUS
+bool regulator_scpi_reset(void);
+bool regulator_scpi_enable(void);
+uint32_t regulator_questionable(uint32_t *rising);
+#endif
+
 /**
  * @brief Init and base setup DC-DC driver.
  *

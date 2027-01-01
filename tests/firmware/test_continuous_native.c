@@ -68,6 +68,7 @@ bool lm51772_write_target_pair(void *b,uint8_t a[2]) {
 static void stopped(void) {
     assert(!output && (!(regs[0xd0]&1) || !lm_en) && !(regs[0x81]&3) && !ack_count);
 }
+#ifndef TEST_SCPI_MAIN
 int main(int argc,char **argv) {
     assert(argc==2);
     const char *test=argv[1];
@@ -213,3 +214,4 @@ int main(int argc,char **argv) {
     stopped();
     return 0;
 }
+#endif

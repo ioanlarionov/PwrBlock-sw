@@ -1,4 +1,5 @@
 #include "scpi_def.h"
+#include "output_status.h"
 #include "regulator/regulator.h"
 #include "regulator/regulator_task.h"
 #include "indication/indication.h"
@@ -266,7 +267,7 @@ const scpi_command_t scpi_commands[] = {
     /* IEEE Mandated Commands (SCPI std V1999.0 4.1.1) */
     {
      .pattern  = "*CLS",
-     .callback = SCPI_CoreCls,
+     .callback = output_clear_status,
      },
     {
      .pattern  = "*ESE",
@@ -306,7 +307,7 @@ const scpi_command_t scpi_commands[] = {
      },
     {
      .pattern  = "*STB?",
-     .callback = SCPI_CoreStbQ,
+     .callback = output_status_byte,
      },
     {
      .pattern  = "*TST?",
@@ -441,11 +442,11 @@ const scpi_command_t scpi_commands[] = {
      },
     {
      .pattern  = "STATus:QUEStionable[:EVENt]?",
-     .callback = SCPI_StatusQuestionableEventQ,
+     .callback = output_questionable_event,
      },
     {
      .pattern  = "STATus:QUEStionable:CONDition?",
-     .callback = SCPI_StatusQuestionableConditionQ,
+     .callback = output_questionable_condition,
      },
     {
      .pattern  = "STATus:QUEStionable:ENABle",
@@ -457,7 +458,7 @@ const scpi_command_t scpi_commands[] = {
      },
     {
      .pattern  = "STATus:PRESet",
-     .callback = SCPI_StatusPreset,
+     .callback = output_status_preset,
      },
     /* MEASure subsystem */
     {
@@ -571,6 +572,5 @@ scpi_result_t SCPI_Control(
 
 scpi_result_t SCPI_Reset(scpi_t* context)
 {
-    (void)context;
-    return SCPI_RES_OK;
+    return output_reset(context);
 }

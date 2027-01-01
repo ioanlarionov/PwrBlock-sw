@@ -106,6 +106,13 @@ scpi_result_t SCPI_Output(scpi_t* context)
     }
 #endif
     // Update state of DC-DC driver via thread
+#ifdef Q10_CONTINUOUS
+    if (state) {
+        if (regulator_scpi_enable()) return SCPI_RES_OK;
+        SCPI_ErrorPush(context, SCPI_ERROR_EXECUTION_ERROR);
+        return SCPI_RES_ERR;
+    }
+#endif
     regulator_output_set(state);
     return SCPI_RES_OK;
 }
@@ -121,7 +128,7 @@ scpi_result_t SCPI_OutputQ(scpi_t* context)
 scpi_result_t SCPI_SystemCapabilityQ(scpi_t* context)
 {
     // Return capability text info
-    SCPI_ResultCharacters(context, CAPABILITY, sizeof(CAPABILITY));
+    SCPI_ResultCharacters(context, CAPABILITY, sizeof(CAPABILITY) - 1U);
     return SCPI_RES_OK;
 }
 

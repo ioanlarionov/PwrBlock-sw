@@ -21,6 +21,9 @@ static unsigned event_count, events[8192], gpio_on;
 static SysStatus states[SYS_STATUS_SRC_NUM];
 static RegulatorQueueMessage queued;
 static bool have_message;
+#ifdef Q10_CONTINUOUS
+static bool queue_full, worker_on_delay;
+#endif
 I2CBusHandle i2c_bus1;
 
 static void event(unsigned code) { assert(event_count < sizeof(events)/sizeof(*events)); events[event_count++] = code; }
@@ -38,6 +41,12 @@ osStatus_t osDelay(uint32_t t) {
     for (uint32_t i = 0; i < t; ++i) regulator_bench_tick();
 #endif
     ticks += t;
+#ifdef Q10_CONTINUOUS
+    if (worker_on_delay && have_message) {
+        worker_on_delay = false;
+        regulator_fsm_check_queue();
+    }
+#endif
 #ifndef Q10_CONTINUOUS
     if (changing_divider) assert(!output);
 #endif
@@ -61,6 +70,9 @@ osMessageQueueId_t osMessageQueueNew(uint32_t n, uint32_t s, const osMessageQueu
     (void)n; (void)s; (void)a; return (void *)2;
 }
 osStatus_t osMessageQueuePut(osMessageQueueId_t q, const void *m, uint8_t p, uint32_t t) {
+#ifdef Q10_CONTINUOUS
+    if (queue_full) return osErrorResource;
+#endif
     (void)q; (void)p; (void)t; queued = *(const RegulatorQueueMessage *)m; have_message = true; return osOK;
 }
 osStatus_t osMessageQueueGet(osMessageQueueId_t q, void *m, uint8_t *p, uint32_t t) {
