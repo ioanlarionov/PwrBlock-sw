@@ -14,8 +14,17 @@ static unsigned zero_count, zero_ticks[3];
 static bool droop, park_timeout;
 static const char *ramp;
 static unsigned samples;
-uint32_t monitor_protection_faults(void) { return 0; }
-bool monitor_protection_clear(void) { assert(0); return false; }
+static unsigned latched, clears;
+uint32_t monitor_protection_faults(void) { return latched; }
+bool monitor_protection_clear(void) {
+    assert(latched==PROT_OCP && !output);
+    // The real protection_clear trips PB14 again before rearming.
+    lm51772_output_cancel();
+    ++clears;
+    states[SYS_STATUS_SRC_MONITOR]=SYS_STATUS_OK;
+    latched=0;
+    return true;
+}
 static uint32_t ovp_mv = 21200;
 uint32_t monitor_protection_get(ProtectionKind k) { return k == PROT_CURRENT ? 3500 : ovp_mv; }
 bool lm51772_shunt_20mohm_selected(void) { return !bad_pins; }
@@ -99,7 +108,7 @@ static void check_restart(const char *scenario) {
         assert(regulator_drv_reset()==osOK && regulator_drv_setup(5000,500)==osOK);
         wait=2600;
     }
-    if (!strcmp(scenario,"generation")) { lm51772_output_cancel(); wait=2600; }
+    if (!strcmp(scenario,"generation")) lm51772_output_cancel();
     if (!strcmp(scenario,"poll")) {
         regs[0x78]=0;
         regulator_fsm_poll_drv();
@@ -145,12 +154,113 @@ static void check_restart(const char *scenario) {
     assert(regulator_start_trace().phase==START_RUNNING);
 }
 
+static void check_background(const char *scenario) {
+    #define CASE(name) (!strcmp(scenario,name))
+    unsigned wait=0;
+    if (CASE("cancel")) {
+        inject_at=ticks+100;
+        action=7; // OFF from button while waiting for discharge
+        assert(regulator_drv_output_set(true)!=osOK);
+        assert(have_message && !output && !discharge.valid);
+        regulator_fsm_check_queue();
+        regulator_fsm_poll_drv();
+        assert(discharge.valid && !output && !gpio_on);
+        osDelay(3000);
+    } else if (CASE("boot")) {
+        // No stop command from the host. A cold boot has no prior credit.
+        assert(!discharge.valid);
+        osDelay(1000);
+        regulator_fsm_poll_drv();
+        osDelay(2000);
+        wait=600;
+    } else {
+        assert(regulator_drv_output_set(true)==osOK && !discharge.valid);
+        if (CASE("stale_on")) assert(regulator_scpi_enable());
+        // Simulate ALERT taking PB14 down before the worker gets CPU time.
+        latched=PROT_OCP;
+        states[SYS_STATUS_SRC_MONITOR]=SYS_STATUS_FAULT;
+        lm51772_output_cancel();
+        osDelay(700);
+        assert(!discharge.valid && (regs[0xd0]&1));
+        if (CASE("failed_stop")) fail_write=writes+1;
+        regulator_fsm_poll_drv();
+        if (CASE("failed_stop")) {
+            assert(!discharge.valid && !lm_en && !lm_drv.is_init);
+            return;
+        }
+        stopped();
+        assert(discharge.valid && discharge.tick==ticks);
+        unsigned off=ticks;
+        unsigned idle=CASE("early") ? 1000 : CASE("immediate") ? 0 : 3000;
+        for (unsigned i=0; i<idle; i+=100) {
+            osDelay(100);
+            regulator_fsm_poll_drv();
+            assert(discharge.valid && discharge.tick==off && !output);
+        }
+        wait=idle>=2600 ? 0 : 2600-idle;
+        assert(latched==PROT_OCP && !clears);
+        if (CASE("blocked")) {
+            assert(regulator_scpi_enable());
+            regulator_fsm_check_queue();
+            assert(!output && gpio_on==1 && discharge.valid && latched==PROT_OCP);
+        }
+        if (CASE("retry_off")) {
+            regulator_output_set(false);
+            regulator_fsm_check_queue();
+            assert(discharge.tick==off);
+        }
+        if (CASE("d2") || CASE("d0") || CASE("en2") || CASE("force") ||
+            CASE("pins") || CASE("io") || CASE("status")) {
+            unsigned reg=CASE("d2") ? 0xd2 : CASE("d0") ? 0xd0 :
+                         CASE("status") ? 0x78 : 0x81;
+            uint8_t old=regs[reg];
+            if (CASE("pins")) bad_pins=true;
+            else if (CASE("io")) fail_read=reads+2;
+            else regs[reg]^=CASE("force") ? 2 : 1;
+            regulator_fsm_poll_drv();
+            assert(!discharge.valid);
+            bad_pins=false;
+            regs[reg]=old;
+            regulator_fsm_poll_drv();
+            assert(discharge.valid && discharge.tick==ticks);
+            osDelay(500);
+            wait=2100;
+        }
+        button_short_press();
+        assert(!latched && clears==1 && !output);
+        if (CASE("stale_on")) regulator_fsm_check_queue();
+        assert(!output && !have_message && gpio_on==1);
+        if (CASE("loss")) ++diagnostic_pd_losses;
+        if (CASE("residual")) residual=85;
+    }
+
+    unsigned begin=ticks, prior=gpio_on;
+    zero_count=0;
+    button_short_press();
+    assert(have_message);
+    regulator_fsm_check_queue();
+    if (CASE("loss") || CASE("residual")) {
+        assert(!output && gpio_on==prior && !discharge.valid);
+        return;
+    }
+    assert(output && gpio_on==prior+1 && !discharge.valid);
+    assert(zero_count==3 && zero_ticks[0]-begin==wait);
+    assert(zero_ticks[1]-zero_ticks[0]==110 && zero_ticks[2]-zero_ticks[1]==110);
+    assert(regulator_start_trace().phase==START_RUNNING);
+    #undef CASE
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);
     const char *test=argv[1];
 #define IS(s) (!strcmp(test,s))
     if(IS("uv"))boot_flags=8;
     fresh(); stopped();
+    if (!strncmp(test, "background_", 11)) {
+        regulator_q=(void *)2;
+        check_background(test+11);
+        return 0;
+    }
     if (!strncmp(test, "restart_", 8)) {
         regulator_q=(void *)2;
         check_restart(test+8);

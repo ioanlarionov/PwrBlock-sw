@@ -56,17 +56,27 @@ It leaves the terminal gate and conversion disabled. It keeps existing calibrati
 ### Restart timing in continuous mode
 
 On OFF the worker first drops the Q10 request and verifies both conversion
-enables are clear. It records the tick only after checking the pins, PD,
-monitor, discharge configuration and STATUS_BYTE = 0x40. Button and SCPI
-starts use this timestamp once. They recheck the stopped state before
+enables are clear. The worker also watches for a stopped stage during idle
+polls, including after a cancelled start or an asynchronous protection trip.
+It starts the clock on the first observation of stable PD, Q10 commanded off,
+LM_EN high, the 20 mΩ path selected, both enables and FORCE_DISCH clear,
+D2 in discharge mode and STATUS_BYTE = 0x40. Time before the worker confirms
+the stop is excluded. Each idle poll rechecks those conditions.
+
+The clock can run with a latched OCP. Clearing the fault still requires a
+separate action. Clearing, setting a threshold and repeating OFF cancel
+older ON requests without restarting a continuously verified discharge.
+Button and SCPI starts still need a fresh request and all the usual interlocks.
+They consume the timestamp once and recheck the stopped state before
 rewriting any enables. With the 1 kHz tick the remaining delay is
 `max(0, 2600 ms - elapsed OFF time)`, rounded up to 5 ms polling slices.
 An immediate restart therefore waits the full interval. After at least
 2.6 s OFF the first zero check can start immediately after configuration.
 Both 110 ms checks and the ramp sequence still apply.
 
-Cold setup, an invalidated request, a failed start or an unexpected status
-discard the previous timestamp. Without a verified interval the full wait
+Cold setup, a failed start, an unexpected status or loss of the verified
+conditions discard the previous timestamp. A later successful observation
+can start a new interval. Without a verified interval the full wait
 applies to the next eligible start. A failed interlock still blocks ON.
 To validate on the bench, compare an immediate restart and a restart after
 3 s OFF at the same setpoint. Observe TP51 before the TP54 gate request and

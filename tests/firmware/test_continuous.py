@@ -23,3 +23,12 @@ def test_restart_after_off(tmp_path):
                  "bad_stop", "reset", "generation", "poll", "d0", "en2", "read",
                  "loss", "cancel", "gate_cancel", "residual", "config", "div10"):
         verify_case(exe, "restart_" + mode)
+
+
+@pytest.mark.case_name("Count verified discharge during OCP without rearming the output")
+def test_background_discharge(tmp_path):
+    exe = build_native(tmp_path, "test_continuous_native.c")
+    for mode in ("boot", "immediate", "early", "late", "retry_off", "stale_on",
+                 "d0", "en2", "force", "d2", "pins", "io", "status",
+                 "loss", "residual", "failed_stop", "blocked", "cancel"):
+        verify_case(exe, "background_" + mode)

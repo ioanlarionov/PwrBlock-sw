@@ -32,13 +32,14 @@ static uint32_t bench_start_code;
 #ifdef Q10_CONTINUOUS
 #define BENCH_FIXED_20 true
 static uint32_t bench_run_ovp_mv, bench_run_ocp_ma;
-// Owned by the regulator worker. Only a verified, explicit OFF starts the
-// clock. A later ON consumes the observation even when that start fails.
+// Only the regulator worker can drive Q10 or enable conversion. Command
+// generations cancel stale requests, not time spent physically stopped.
 static struct {
-    uint32_t tick, generation;
+    uint32_t tick;
     bool valid;
 } discharge;
-static void record_discharge_start(void);
+static void observe_discharge(bool stopped);
+static bool matches(uint8_t reg, uint8_t mask, uint8_t expected);
 #else
 #include "config/bench_limits.h"
 
@@ -465,6 +466,11 @@ osStatus_t regulator_drv_output_set_generation(bool is_enabled, uint32_t generat
         return cold_start(generation);
 #endif
     }
+#ifdef Q10_CONTINUOUS
+    // A repeated OFF must not mask an unexpected enable with its stop writes.
+    if (discharge.valid)
+        observe_discharge(matches(LM51772_REG_STATUS_BYTE, 0xff, LM51772_STATUS_BYTE_OFF_Msk));
+#endif
     if (lm_drv.is_init && !stop_stage()) {
         invalidate_stage();
         start_trace.phase = START_IO;
@@ -472,7 +478,8 @@ osStatus_t regulator_drv_output_set_generation(bool is_enabled, uint32_t generat
         return osError;
     }
 #ifdef Q10_CONTINUOUS
-    record_discharge_start();
+    observe_discharge(lm_drv.is_init &&
+                      matches(LM51772_REG_STATUS_BYTE, 0xff, LM51772_STATUS_BYTE_OFF_Msk));
 #endif
     start_trace.phase = START_IDLE;
 #else
@@ -728,23 +735,32 @@ static bool start_configuration(uint8_t running, uint8_t d8)
 }
 
 #ifdef Q10_CONTINUOUS
-// OFF already checked both enable bits in stop_stage(). Keep the same
-// worst-case discharge budget regardless of the previous voltage setting.
-static void record_discharge_start(void)
+// Called with the driver mutex on OFF and each idle poll, including after
+// an asynchronous trip. Do not require a cleared monitor here: the clock
+// proves only time in discharge mode. It never rearms or authorizes ON.
+static bool discharge_pins_ok(void)
 {
-    discharge.valid = false;
-    const DividerTransition t = {.generation = lm51772_output_generation(),
-        .contracts = boot_contracts, .losses = boot_losses};
-    if (!lm_drv.is_init || uv_blocked || changing_divider ||
-        (start_trace.phase != START_RUNNING && start_trace.phase != START_IDLE) ||
-        osKernelGetTickFreq() != 1000U || !start_allowed(&t, false) ||
-        !bench_pins(false, true) ||
+    return lm_drv.is_init && !uv_blocked && !changing_divider &&
+           boot_contracts && boot_contracts == diagnostic_pd_contracts &&
+           boot_losses == diagnostic_pd_losses &&
+           sys_status_get(SYS_STATUS_SRC_PWR_IN) == SYS_STATUS_OK &&
+           osKernelGetTickFreq() == 1000U && bench_pins(false, true);
+}
+
+static void observe_discharge(bool stopped)
+{
+    if (!stopped || !discharge_pins_ok() ||
+        !matches(LM51772_REG_MFR_SPECIFIC_D0, LM51772_MFR_SPECIFIC_D0_CONV_EN_Msk, 0) ||
+        !matches(LM51772_REG_USB_PD_CONTROL_0,
+                 LM51772_USB_PD_CONTROL_0_CONV_EN2_Msk |
+                 LM51772_USB_PD_CONTROL_0_FORCE_DISCH_Msk, 0) ||
         !matches(LM51772_REG_MFR_SPECIFIC_D2, 0x3f, 0x32) ||
-        !matches(LM51772_REG_STATUS_BYTE, 0xff, LM51772_STATUS_BYTE_OFF_Msk) ||
-        !start_allowed(&t, false)) return;
-    discharge.tick = osKernelGetTickCount();
-    discharge.generation = t.generation;
-    discharge.valid = true;
+        !discharge_pins_ok()) {
+        discharge.valid = false;
+    } else if (!discharge.valid) {
+        discharge.tick = osKernelGetTickCount();
+        discharge.valid = true;
+    }
 }
 
 static uint32_t remaining_discharge_ms(const DividerTransition *t, uint8_t d8)
@@ -753,8 +769,7 @@ static uint32_t remaining_discharge_ms(const DividerTransition *t, uint8_t d8)
     discharge.valid = false;
     // Check *before* stop_stage writes D0/81. Rewriting the enables must
     // never hide a converter that was running during the supposed OFF time.
-    if (!valid || discharge.generation != t->generation ||
-        osKernelGetTickFreq() != 1000U || !start_allowed(t, false) ||
+    if (!valid || osKernelGetTickFreq() != 1000U || !start_allowed(t, false) ||
         !bench_pins(false, true) || !start_configuration(0, d8) ||
         !matches(LM51772_REG_STATUS_BYTE, 0xff, LM51772_STATUS_BYTE_OFF_Msk))
         return START_DISCHARGE_MS;
@@ -2134,8 +2149,14 @@ osStatus_t regulator_drv_mode_poll(void)
 
     read_status = read(LM51772_REG_STATUS_BYTE, &val);
 #ifdef Q10_CONTINUOUS
-    if (read_status != osOK || val != LM51772_STATUS_BYTE_OFF_Msk)
+    if (read_status != osOK || val != LM51772_STATUS_BYTE_OFF_Msk || lm_drv.is_drv1_en) {
         discharge.valid = false;
+    } else if (osMutexAcquire(lm_drv.mutex, osWaitForever) == osOK) {
+        observe_discharge(true);
+        osMutexRelease(lm_drv.mutex);
+    } else {
+        discharge.valid = false;
+    }
 #endif
     if (read_status == osOK) {
         RegulatorDrvOutMode new_mode;
