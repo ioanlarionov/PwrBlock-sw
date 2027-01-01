@@ -30,7 +30,8 @@ It leaves the terminal gate and conversion disabled. It keeps existing calibrati
    voltage configuration and interlocks. Keep PB14 low. Stop conversion
    via D0.CONV_EN. D2 selects 25 mA discharge with conversion disabled.
 2. While stopped, program and verify the lower of the target and 3.3 V.
-   Wait 2.6 s for discharge. Require STATUS_BYTE = 0x40 and two signed
+   Allow 2.6 s for discharge, including eligible time already spent OFF
+   (see below). Require STATUS_BYTE = 0x40 and two signed
    INA229 VBUS readings within ±50 mV of zero, 110 ms apart.
 3. Request Q10 conduction with conversion still stopped. Recheck VBUS,
    configuration, OFF and interlocks after 110 ms. Only then enable conversion.
@@ -51,6 +52,25 @@ It leaves the terminal gate and conversion disabled. It keeps existing calibrati
    OFF, PD loss and trips invalidate outstanding requests. A second
    button press during startup cancels it. Failed starts need a new request.
    An unconfirmed power-stage stop also disables LM_EN and requires setup.
+
+### Restart timing in continuous mode
+
+On OFF the worker first drops the Q10 request and verifies both conversion
+enables are clear. It records the tick only after checking the pins, PD,
+monitor, discharge configuration and STATUS_BYTE = 0x40. Button and SCPI
+starts use this timestamp once. They recheck the stopped state before
+rewriting any enables. With the 1 kHz tick the remaining delay is
+`max(0, 2600 ms - elapsed OFF time)`, rounded up to 5 ms polling slices.
+An immediate restart therefore waits the full interval. After at least
+2.6 s OFF the first zero check can start immediately after configuration.
+Both 110 ms checks and the ramp sequence still apply.
+
+Cold setup, an invalidated request, a failed start or an unexpected status
+discard the previous timestamp. Without a verified interval the full wait
+applies to the next eligible start. A failed interlock still blocks ON.
+To validate on the bench, compare an immediate restart and a restart after
+3 s OFF at the same setpoint. Observe TP51 before the TP54 gate request and
+check the load-side voltage independently.
 
 ## Observability
 

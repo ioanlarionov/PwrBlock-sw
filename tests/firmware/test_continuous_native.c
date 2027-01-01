@@ -10,6 +10,7 @@
 static uint32_t dac, subticks, targets;
 static bool broken, bad_pins, cancel_at_commit, drop, overload, bad_dac;
 static int32_t residual;
+static unsigned zero_count, zero_ticks[3];
 static bool droop, park_timeout;
 static const char *ramp;
 static unsigned samples;
@@ -18,7 +19,11 @@ bool monitor_protection_clear(void) { assert(0); return false; }
 static uint32_t ovp_mv = 21200;
 uint32_t monitor_protection_get(ProtectionKind k) { return k == PROT_CURRENT ? 3500 : ovp_mv; }
 bool lm51772_shunt_20mohm_selected(void) { return !bad_pins; }
-bool monitor_start_vbus(int32_t *mv) { *mv=residual; return true; }
+bool monitor_start_vbus(int32_t *mv) {
+    if (zero_count < 3) zero_ticks[zero_count++] = ticks;
+    *mv=residual;
+    return true;
+}
 bool monitor_bench_rise(int32_t *mv) { *mv=350; return true; }
 bool monitor_bench_pair(int32_t *mv,int32_t *ma,uint32_t ocp,uint32_t ovp) {
     assert(ocp==3500 && ovp==ovp_mv);
@@ -69,12 +74,88 @@ static void stopped(void) {
     assert(!output && (!(regs[0xd0]&1) || !lm_en) && !(regs[0x81]&3) && !ack_count);
 }
 #ifndef TEST_SCPI_MAIN
+static void check_restart(const char *scenario) {
+    // Measure the first actual VBUS check and both subsequent 110 ms gaps.
+    unsigned begin = ticks;
+    assert(regulator_drv_output_set(true)==osOK);
+    assert(zero_count==3 && zero_ticks[0]-begin==2600);
+    bool button=!strcmp(scenario,"button");
+    if (!strcmp(scenario,"wrap")) ticks=UINT32_MAX-400;
+    if (!strcmp(scenario,"bad_stop")) regs[0xd2]^=2;
+    if (button) button_short_press();
+    else regulator_output_set(false);
+    assert(!output);
+    regulator_fsm_check_queue();
+    regulator_fsm_poll_drv();
+    stopped();
+    unsigned idle=4000, wait=0;
+    if (!strcmp(scenario,"immediate")) { idle=0; wait=2600; }
+    if (!strcmp(scenario,"partial")) { idle=1000; wait=1600; }
+    if (!strcmp(scenario,"edge")) idle=2600;
+    if (!strcmp(scenario,"round")) { idle=2599; wait=5; }
+    if (!strcmp(scenario,"bad_stop")) { regs[0xd2]^=2; wait=2600; }
+    osDelay(idle);
+    if (!strcmp(scenario,"reset")) {
+        assert(regulator_drv_reset()==osOK && regulator_drv_setup(5000,500)==osOK);
+        wait=2600;
+    }
+    if (!strcmp(scenario,"generation")) { lm51772_output_cancel(); wait=2600; }
+    if (!strcmp(scenario,"poll")) {
+        regs[0x78]=0;
+        regulator_fsm_poll_drv();
+        regs[0x78]=0x40;
+        wait=2600;
+    }
+    if (!strcmp(scenario,"d0")) { regs[0xd0]|=1; wait=2600; }
+    if (!strcmp(scenario,"en2")) { regs[0x81]|=1; wait=2600; }
+    if (!strcmp(scenario,"read")) { fail_read=reads+1; wait=2600; }
+    const bool loss=!strcmp(scenario,"loss"), cancel=!strcmp(scenario,"cancel");
+    const bool gate_cancel=!strcmp(scenario,"gate_cancel");
+    const bool stale=!strcmp(scenario,"residual"), config=!strcmp(scenario,"config");
+    if (loss) ++diagnostic_pd_losses;
+    if (cancel) { inject_at=ticks+30; action=7; }
+    if (gate_cancel) { inject_at=ticks+150; action=7; }
+    if (stale) residual=80;
+    if (config) regs[0xd2]^=2;
+    if (!strcmp(scenario,"div10")) {
+        assert(regulator_drv_vout_set(4000)==osOK && regulator_drv_divider()==10);
+    }
+    begin=ticks;
+    zero_count=0;
+    if (button) button_short_press();
+    else assert(regulator_scpi_enable());
+    regulator_fsm_check_queue();
+    if (loss || cancel || gate_cancel || stale || config) {
+        stopped();
+        assert(gpio_on==(gate_cancel ? 2 : 1) && targets==1);
+        if (cancel || gate_cancel) assert(regulator_start_trace().phase==START_CANCELLED);
+        if (stale) {
+            assert(zero_count==1 && regulator_start_trace().phase==START_RESIDUAL);
+            residual=0;
+            zero_count=0;
+            begin=ticks;
+            assert(regulator_drv_output_set(true)==osOK);
+            assert(zero_ticks[0]-begin==2600);
+        }
+        return;
+    }
+    assert(output && gpio_on==2 && targets==2);
+    assert(zero_count==3 && zero_ticks[0]-begin==wait);
+    assert(zero_ticks[1]-zero_ticks[0]==110 && zero_ticks[2]-zero_ticks[1]==110);
+    assert(regulator_start_trace().phase==START_RUNNING);
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);
     const char *test=argv[1];
 #define IS(s) (!strcmp(test,s))
     if(IS("uv"))boot_flags=8;
     fresh(); stopped();
+    if (!strncmp(test, "restart_", 8)) {
+        regulator_q=(void *)2;
+        check_restart(test+8);
+        return 0;
+    }
     lm_drv.calib_const.val.i_slope=.988754094F;
     lm_drv.calib_const.val.i_offset=-8.3246212F;
     assert(regulator_drv_ilim_set(IS("low")?400:3200)==osOK);

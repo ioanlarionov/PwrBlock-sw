@@ -14,3 +14,12 @@ def test_continuous(tmp_path):
                  "live_ok", "live_droop", "live_timeout", "live_cancel", "live_loss",
                  "live_fault", "live_cc", "live_write", "live_restore", "live_readback"):
         verify_case(exe, mode)
+
+
+@pytest.mark.case_name("Q10 restart after confirmed discharge time with both zero checks")
+def test_restart_after_off(tmp_path):
+    exe = build_native(tmp_path, "test_continuous_native.c")
+    for mode in ("immediate", "partial", "round", "edge", "long", "wrap", "button",
+                 "bad_stop", "reset", "generation", "poll", "d0", "en2", "read",
+                 "loss", "cancel", "gate_cancel", "residual", "config", "div10"):
+        verify_case(exe, "restart_" + mode)
